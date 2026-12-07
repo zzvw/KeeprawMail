@@ -4,7 +4,7 @@ using System.Text;
 namespace KeeprawMail.Core.Storage;
 
 /// <summary>
-/// 应用自己的本地文件缓存目录（正文缓存、阅读器页面）。
+/// 应用自己的本地文件缓存目录（旧版正文缓存、阅读器页面；新版原始邮件目录也复用其路径安全检查和删除能力）。
 /// 文件名一律由 SHA-256 生成，与邮件 ID（含 | : / 中文等字符）完全分离，不存在非法字符与路径穿越。
 /// 删除操作只允许作用于根目录之内的路径。
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class AppFileCache
     /// <summary>某账号的子目录（账号 ID 哈希前 32 位）。</summary>
     public string AccountDirectory(string accountId) => Path.Combine(Root, Key(accountId)[..32]);
 
-    /// <summary>某封邮件正文的缓存路径。</summary>
+    /// <summary>旧版某封邮件提取正文的 .html 缓存路径；新版完整邮件不使用这个扁平哈希格式。</summary>
     public string GetBodyPath(string accountId, string emailId) => Path.Combine(AccountDirectory(accountId), Key(emailId) + ".html");
 
     /// <summary>按任意 ID 生成根目录下的平铺文件路径（阅读器页面等）。</summary>

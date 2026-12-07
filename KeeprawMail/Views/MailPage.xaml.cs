@@ -29,6 +29,7 @@ namespace KeeprawMail.Views
         public MailPage()
         {
             this.InitializeComponent();
+            EmailListView.Loaded += EmailListView_Loaded;
             
             // 手动同步邮件列表 (绕过 Native AOT ItemsSource 问题)
             SyncEmailList();
@@ -50,6 +51,32 @@ namespace KeeprawMail.Views
                 XamlRoot = this.XamlRoot
             };
             try { await dialog.ShowAsync(); } catch { /* 已有对话框打开时忽略，状态栏仍显示摘要 */ }
+        }
+
+        private void EmailListView_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (FindDescendant<ScrollViewer>(EmailListView) is { } scroller)
+            {
+                scroller.ViewChanged += (_, args) =>
+                {
+                    if (!args.IsIntermediate && scroller.ExtentHeight > 0
+                        && scroller.VerticalOffset + scroller.ViewportHeight >= scroller.ExtentHeight - 160)
+                    {
+                        _ = ViewModel.LoadNextInboxPageAsync();
+                    }
+                };
+            }
+        }
+
+        private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+        {
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+                if (child is T wanted) return wanted;
+                if (FindDescendant<T>(child) is { } nested) return nested;
+            }
+            return null;
         }
 
         private void SyncEmailList()
@@ -202,9 +229,9 @@ namespace KeeprawMail.Views
             var cts = new System.Threading.CancellationTokenSource();
             _tabLoads[tabItem] = cts;
 
-            // 1. 确保正文可用：缓存可用时不联网；缺失时按邮件所属账号按需下载正文（不下载附件）
+            // 1. 确保完整 .eml 可用：本地已有时不联网；缺失时按邮件所属账号立即优先下载这一封（含附件）
             host.Children.Add(BuildLoadingPanel());
-            Core.Reading.BodyEnsureResult ensure;
+            Core.Sync.RawMessageResult ensure;
             try
             {
                 ensure = await ViewModel.EnsureBodyAvailableAsync(email, cts.Token);
@@ -216,7 +243,7 @@ namespace KeeprawMail.Views
             catch (Exception ex)
             {
                 if (cts.IsCancellationRequested) return;
-                ensure = Core.Reading.BodyEnsureResult.Fail(SyncStage.FetchBody, ex.Message);
+                ensure = Core.Sync.RawMessageResult.Fail(ex.Message);
             }
             if (cts.IsCancellationRequested || !_tabLoads.TryGetValue(tabItem, out var current) || !ReferenceEquals(current, cts))
                 return;
@@ -256,7 +283,7 @@ namespace KeeprawMail.Views
                 stage = "读取本地正文";
                 var load = await ReaderDocument.LoadBodyAsync(email.BodyLocalPath, Data.AppPaths.BodyCache);
                 var html = load.Success
-                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content)
+                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content, load.IsHtml, load.Attachments)
                     : ReaderDocument.BuildError(email.Subject, "无法显示邮件正文", load.Error ?? "未知错误");
                 if (!load.Success)
                     DiagnosticLog.Write("reader", $"body unavailable: {load.Error}");
@@ -275,9 +302,12 @@ namespace KeeprawMail.Views
                         pageNavigationId ??= e.NavigationId;
                         return;
                     }
-                    // 邮件里的链接一律不在阅读器中打开；http/https/mailto 交给系统浏览器 / 邮件程序
+                    // 邮件里的链接一律不在阅读器中打开；附件链接从本地 .eml 解码，http/https/mailto 交给系统浏览器 / 邮件程序
                     e.Cancel = true;
-                    OpenExternally(e.Uri);
+                    if (TryParseAttachmentLink(e.Uri, out var attachmentIndex))
+                        _ = SaveAndOpenAttachmentAsync(email, attachmentIndex, load.Attachments);
+                    else
+                        OpenExternally(e.Uri);
                 };
                 core.FrameNavigationStarting += (s, e) => e.Cancel = true;
                 core.NewWindowRequested += (s, e) =>
@@ -336,6 +366,40 @@ namespace KeeprawMail.Views
             if (string.IsNullOrEmpty(uri) || !Uri.TryCreate(uri, UriKind.Absolute, out var u))
                 return false;
             return Uri.Compare(u, page, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+
+        private static bool TryParseAttachmentLink(string? uri, out int index)
+        {
+            index = -1;
+            if (string.IsNullOrEmpty(uri) || !uri.StartsWith("keepraw-attachment:", StringComparison.Ordinal)) return false;
+            return int.TryParse(uri["keepraw-attachment:".Length..], out index);
+        }
+
+        /// <summary>点击附件链接：只从本地 .eml 解码，不访问网络；保存后打开所在文件夹。</summary>
+        private async Task SaveAndOpenAttachmentAsync(EmailMessage email, int index, IReadOnlyList<Core.Reading.LocalMailAttachment> attachments)
+        {
+            try
+            {
+                if (index < 0 || index >= attachments.Count)
+                {
+                    ViewModel.StatusMessage = "附件序号不存在。";
+                    return;
+                }
+                var attachment = attachments[index];
+                var fileName = Core.Reading.LocalMailReader.SafeAttachmentFileName(attachment.FileName, index);
+                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(email.Id)))[..16];
+                var folder = System.IO.Path.Combine(Data.AppPaths.Root, "Attachments", hash);
+                var target = System.IO.Path.Combine(folder, fileName);
+                await Core.Reading.LocalMailReader.SaveAttachmentAsync(email.BodyLocalPath, index, target);
+                ViewModel.StatusMessage = $"附件已保存：{fileName}";
+                await Windows.System.Launcher.LaunchFolderPathAsync(folder);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Write("reader", $"attachment save failed: {ex.GetType().Name}: {ex.Message}");
+                ViewModel.StatusMessage = $"保存附件失败：{ex.Message}";
+            }
         }
 
         private static void OpenExternally(string? uri)
@@ -490,20 +554,14 @@ namespace KeeprawMail.Views
             if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
             {
                 System.Diagnostics.Debug.WriteLine($"[MailPage] 回复邮件: {email.Subject}");
-                try { await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MailPage] 正文按需下载失败，使用摘要: {ex.GetType().Name}"); }
-                
-                // 获取正文 (尝试从文件读取)
-                string body = "";
-                if (!string.IsNullOrEmpty(email.BodyLocalPath) && System.IO.File.Exists(email.BodyLocalPath))
+                var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
+                if (!ensure.Success)
                 {
-                    body = await System.IO.File.ReadAllTextAsync(email.BodyLocalPath);
+                    ViewModel.StatusMessage = $"无法回复：完整邮件下载失败：{ensure.Error}";
+                    return;
                 }
-                else
-                {
-                    // 摘要是纯文本：放进 HTML 撰写内容前先编码
-                    body = System.Net.WebUtility.HtmlEncode(email.Snippet);
-                }
+                var local = await LocalMailReader.LoadAsync(email.BodyLocalPath);
+                var body = local.IsHtml ? local.Body : System.Net.WebUtility.HtmlEncode(local.Body).Replace("\n", "<br/>");
 
                 // 构建引用原文
                 var quotedBody = $"<br><br><br><hr><p><b>原始邮件</b></p><p><b>发件人:</b> {email.SenderName} &lt;{email.SenderAddress}&gt;</p><p><b>日期:</b> {email.FullDateTooltip}</p><p><b>主题:</b> {email.Subject}</p><br>{body}";
@@ -519,19 +577,14 @@ namespace KeeprawMail.Views
             if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
             {
                 System.Diagnostics.Debug.WriteLine($"[MailPage] 转发邮件: {email.Subject}");
-                try { await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MailPage] 正文按需下载失败，使用摘要: {ex.GetType().Name}"); }
-                
-                string body = "";
-                if (!string.IsNullOrEmpty(email.BodyLocalPath) && System.IO.File.Exists(email.BodyLocalPath))
+                var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
+                if (!ensure.Success)
                 {
-                    body = await System.IO.File.ReadAllTextAsync(email.BodyLocalPath);
+                    ViewModel.StatusMessage = $"无法转发：完整邮件下载失败：{ensure.Error}";
+                    return;
                 }
-                else
-                {
-                    // 摘要是纯文本：放进 HTML 撰写内容前先编码
-                    body = System.Net.WebUtility.HtmlEncode(email.Snippet);
-                }
+                var local = await LocalMailReader.LoadAsync(email.BodyLocalPath);
+                var body = local.IsHtml ? local.Body : System.Net.WebUtility.HtmlEncode(local.Body).Replace("\n", "<br/>");
 
                 // 构建转发内容
                 var forwardedBody = $"<br><br><br><hr><p><b>转发邮件</b></p><p><b>发件人:</b> {email.SenderName} &lt;{email.SenderAddress}&gt;</p><p><b>日期:</b> {email.FullDateTooltip}</p><p><b>主题:</b> {email.Subject}</p><br>{body}";

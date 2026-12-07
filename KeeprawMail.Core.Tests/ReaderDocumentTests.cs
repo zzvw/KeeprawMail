@@ -122,10 +122,28 @@ public class ReaderDocumentTests : IDisposable
     [Fact]
     public async Task ExistingBody_LoadsAndRenders()
     {
-        var path = await _bodies.WriteTextAsync(_bodies.GetBodyPath("a", "a|INBOX|1"), "<div>正文内容</div>");
+        var raw = System.Text.Encoding.UTF8.GetBytes(
+            "From: A <a@example.test>\r\n"
+            + "Subject: s\r\n"
+            + "Content-Type: text/html; charset=utf-8\r\n\r\n"
+            + "<div>正文内容</div>");
+        var path = await new RawMailStore(_bodies).WriteMessageAsync("a", "INBOX", 1, raw);
         var r = await ReaderDocument.LoadBodyAsync(path, _bodies);
         Assert.True(r.Success);
-        Assert.Contains("<div>正文内容</div>", ReaderDocument.Build("s", "n", "a", "d", r.Content));
+        Assert.True(r.IsHtml);
+        Assert.Contains("<div>正文内容</div>", ReaderDocument.Build("s", "n", "a", "d", r.Content, r.IsHtml));
+    }
+
+
+    [Theory]
+    [InlineData("report.pdf", "report.pdf")]
+    [InlineData("../evil.txt", ".._evil.txt")]
+    [InlineData("CON.txt", "_CON.txt")]
+    [InlineData("name. ", "name")]
+    [InlineData("", "attachment-2")]
+    public void AttachmentFileName_IsSafe(string input, string expected)
+    {
+        Assert.Equal(expected, LocalMailReader.SafeAttachmentFileName(input, 1));
     }
 
     [Fact]

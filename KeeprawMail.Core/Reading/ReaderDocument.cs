@@ -7,7 +7,11 @@ namespace KeeprawMail.Core.Reading;
 /// <summary>读取本地正文缓存的结果。</summary>
 public sealed record BodyLoadResult(bool Success, string Content, string? Error)
 {
-    public static BodyLoadResult Ok(string content) => new(true, content, null);
+    public bool IsHtml { get; init; }
+    public IReadOnlyList<LocalMailAttachment> Attachments { get; init; } = Array.Empty<LocalMailAttachment>();
+
+    public static BodyLoadResult Ok(string content, bool isHtml, IReadOnlyList<LocalMailAttachment> attachments) =>
+        new(true, content, null) { IsHtml = isHtml, Attachments = attachments };
     public static BodyLoadResult Fail(string error) => new(false, string.Empty, error);
 }
 
@@ -45,9 +49,9 @@ public static partial class ReaderDocument
     }
 
     /// <summary>生成完整阅读页面。</summary>
-    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body)
+    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null)
     {
-        var content = LooksLikeHtml(body)
+        var content = (isHtml ?? LooksLikeHtml(body))
             ? PrepareHtmlBody(body)
             : $"<pre class='plain'>{Encode(body)}</pre>";
 
@@ -59,7 +63,19 @@ public static partial class ReaderDocument
     </div>
     <div class='email-content'>
 {content}
-    </div>");
+    </div>
+{AttachmentList(attachments)}");
+    }
+
+    private static string AttachmentList(IReadOnlyList<LocalMailAttachment>? attachments)
+    {
+        if (attachments == null || attachments.Count == 0) return string.Empty;
+        var items = string.Join("", attachments.Select(a =>
+        {
+            var size = a.EncodedSize > 0 ? $" ({Math.Max(1, a.EncodedSize / 1024)} KB)" : "";
+            return $"<li><a href='keepraw-attachment:{a.Index}'>{Encode(a.FileName)}</a>{Encode(size)}</li>";
+        }));
+        return $"    <div class='attachments'><p><b>Attachments</b></p><ul>{items}</ul></div>";
     }
 
     /// <summary>生成错误 / 可重试页面（正文缺失、读取失败、加载失败）。</summary>
@@ -88,6 +104,7 @@ public static partial class ReaderDocument
         pre.plain {{ white-space: pre-wrap; font-family: inherit; }}
         .error {{ border: 1px solid #e0b4b4; background: #fff6f6; color: #9f3a38; padding: 12px 16px; border-radius: 4px; }}
         .error .hint {{ color: #666; font-size: 13px; }}
+        .attachments {{ border-top: 1px solid #eee; margin-top: 20px; padding-top: 10px; color: #666; font-size: 14px; }}
     </style>
 </head>
 <body>
@@ -96,23 +113,24 @@ public static partial class ReaderDocument
 </html>";
 
     /// <summary>
-    /// 读取本地正文缓存。只读取应用缓存目录内的文件；不存在 / 为空路径 / 读取失败都返回明确错误。
+    /// 读取本地完整 .eml 并解析出正文。只读取应用邮件目录内的文件；不存在 / 为空路径 / 读取或解析失败都返回明确错误。
     /// </summary>
     public static async Task<BodyLoadResult> LoadBodyAsync(string? path, AppFileCache bodyCache, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(path))
-            return BodyLoadResult.Fail("这封邮件的正文尚未下载（打开邮件时按需下载）。");
+            return BodyLoadResult.Fail("这封邮件的完整 .eml 尚未下载（打开邮件时优先下载）。");
         if (!bodyCache.IsInside(path))
-            return BodyLoadResult.Fail("正文文件路径不在应用缓存目录内，已拒绝读取。");
+            return BodyLoadResult.Fail("邮件文件路径不在应用邮件目录内，已拒绝读取。");
         if (!File.Exists(path))
-            return BodyLoadResult.Fail("本地正文文件不存在（可能已被清理）。");
+            return BodyLoadResult.Fail("本地 .eml 文件不存在（可能已被删除或移动）。");
         try
         {
-            return BodyLoadResult.Ok(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            var content = await LocalMailReader.LoadAsync(path, ct).ConfigureAwait(false);
+            return BodyLoadResult.Ok(content.Body, content.IsHtml, content.Attachments);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MimeKit.ParseException)
         {
-            return BodyLoadResult.Fail($"读取本地正文失败：{ex.Message}");
+            return BodyLoadResult.Fail($"读取或解析本地 .eml 失败：{ex.Message}");
         }
     }
 

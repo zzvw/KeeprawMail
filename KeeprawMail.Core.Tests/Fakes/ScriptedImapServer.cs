@@ -59,6 +59,9 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
     /// <summary>故障注入：对指定 UID 的部分下载返回 "NO"（单封失败）或 "DROP"（断开连接）；返回 null 时正常。</summary>
     public Func<uint, string?>? PartialFetchFault { get; set; }
 
+    /// <summary>故障注入：对指定 UID 的整封 BODY.PEEK[] 下载返回 "NO" 或 "DROP"；返回 null 时正常。</summary>
+    public Func<uint, string?>? RawFetchFault { get; set; }
+
     /// <summary>
     /// 故障注入：UID FETCH … BODYSTRUCTURE 的 UID 集合中只要有一个 UID 使其返回 true，整条命令就回答
     /// "NO Some messages could not be FETCHed (Failure)"（Gmail 在集合中某一封无法取出时的真实行为），不返回任何数据。
@@ -209,6 +212,13 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                             var action = fm.Success ? fault(uint.Parse(fm.Groups[1].Value, CultureInfo.InvariantCulture)) : null;
                             if (action == "NO") { await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected failure\r\n"); continue; }
                             if (action == "DROP") return;
+                        }
+                        if (RawFetchFault is { } rawFault && byUid)
+                        {
+                            var rm = Regex.Match(rest, @"^UID FETCH (\d+) \(BODY(?:\.PEEK)?\[\]\)$", RegexOptions.IgnoreCase);
+                            var rawAction = rm.Success ? rawFault(uint.Parse(rm.Groups[1].Value, CultureInfo.InvariantCulture)) : null;
+                            if (rawAction == "NO") { await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected raw failure\r\n"); continue; }
+                            if (rawAction == "DROP") return;
                         }
                         if (StructureFetchFault is { } sf && byUid && upper.Contains("BODYSTRUCTURE"))
                         {

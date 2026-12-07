@@ -226,6 +226,79 @@ namespace KeeprawMail.Views
             await dialog.ShowAsync();
         }
 
+        /// <summary>编辑某账号的完整下载策略（默认下载全部；保存后重启动该账号下载，已完成 .eml 不重复下载）。</summary>
+        private async void EditDownloadPolicy_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string accountId) return;
+            try
+            {
+                var dbContext = new Data.DatabaseContext();
+                var account = (await dbContext.GetAccountsAsync()).FirstOrDefault(a => a.Id == accountId);
+                if (account == null)
+                {
+                    await ShowErrorDialog("账号不存在", "这个账号可能已被删除。");
+                    return;
+                }
+                var policy = await dbContext.GetDownloadPolicyAsync(accountId);
+
+                var scope = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+                scope.Items.Add(new ComboBoxItem { Content = "下载全部邮件", Tag = "all" });
+                scope.Items.Add(new ComboBoxItem { Content = "只下载最近 N 天", Tag = "recent" });
+                scope.SelectedIndex = policy.Scope == KeeprawMail.Core.Sync.FullDownloadScope.RecentDays ? 1 : 0;
+
+                var days = new NumberBox
+                {
+                    Header = "最近天数",
+                    Minimum = 1,
+                    Maximum = 3650,
+                    Value = policy.RecentDays,
+                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+                };
+                var maxMb = new NumberBox
+                {
+                    Header = "单封超过 N MB 先只下邮件头（0 表示不限制）",
+                    Minimum = 0,
+                    Maximum = 102400,
+                    Value = policy.MaxMessageBytes / 1024.0 / 1024.0,
+                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+                };
+                var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "完整下载会把原始邮件保存成本地 .eml；超过大小限制的邮件先只保留邮件头，打开时会优先下载该封完整邮件。",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"],
+                });
+                panel.Children.Add(scope);
+                panel.Children.Add(days);
+                panel.Children.Add(maxMb);
+
+                var dialog = new ContentDialog
+                {
+                    Title = $"下载设置：{account.Email}",
+                    Content = panel,
+                    PrimaryButtonText = "保存",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+                var selectedScope = scope.SelectedItem is ComboBoxItem item && item.Tag?.ToString() == "recent"
+                    ? KeeprawMail.Core.Sync.FullDownloadScope.RecentDays
+                    : KeeprawMail.Core.Sync.FullDownloadScope.All;
+                var recentDays = double.IsNaN(days.Value) ? 30 : Math.Max(1, (int)days.Value);
+                var maxBytes = double.IsNaN(maxMb.Value) || maxMb.Value <= 0 ? 0 : (long)maxMb.Value * 1024L * 1024L;
+                await dbContext.SaveDownloadPolicyAsync(accountId, new KeeprawMail.Core.Sync.RawDownloadPolicy(selectedScope, recentDays, maxBytes));
+                App.MainViewModel.RestartFullDownload(accountId);
+                await ShowSuccessDialog("保存成功", "此账号的下载设置已保存，后台完整下载会按新设置继续；已完成的 .eml 不会重复下载。");
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("保存下载设置失败", ex.Message);
+            }
+        }
+
         /// <summary>
         /// 编辑账号代理按钮点击事件
         /// </summary>

@@ -86,7 +86,7 @@ public class ArchiveReconcileMetricsTests : IAsyncLifetime
         Assert.DoesNotContain(archived.Log, c => System.Text.RegularExpressions.Regex.IsMatch(c, @"^(UID )?(STORE|COPY|MOVE|EXPUNGE)\b|^SELECT\b|^EXPUNGE\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         Assert.Contains(archived.Log, c => c.StartsWith("EXAMINE", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(InboxSize - 1, (await _db.MailboxAsync("gmail", "INBOX")).Count);
-        Assert.DoesNotContain(await _db.Emails.GetRecentAsync(), r => r.ImapUid == 1234);
+        Assert.DoesNotContain((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, r => r.ImapUid == 1234);
 
         var afterwards = await MeasureSyncAsync();
         Assert.Equal(1, afterwards.Commands);

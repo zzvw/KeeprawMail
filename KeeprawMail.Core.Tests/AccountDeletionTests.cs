@@ -49,12 +49,19 @@ public class AccountDeletionTests : IDisposable
             var list = new List<StoredEmail>();
             for (var i = 0; i < mails; i++)
             {
-                var mailId = $"{id}|INBOX|{i}";
-                var path = await _cache.WriteTextAsync(_cache.GetBodyPath(id, mailId), $"<p>body {id} {i}</p>");
+                var uid = (uint)(i + 1);
+                var mailId = $"{id}|INBOX|{uid}";
+                var raw = System.Text.Encoding.UTF8.GetBytes(
+                    "From: Sender <s@example.test>\r\n"
+                    + $"Subject: subject{id}x{i}\r\n"
+                    + "Content-Type: text/html\r\n\r\n"
+                    + $"<p>body {id} {i}</p>");
+                var path = await new RawMailStore(_cache).WriteMessageAsync(id, "INBOX", uid, raw);
                 list.Add(new StoredEmail
                 {
                     Id = mailId, AccountId = id, Subject = $"subject{id}x{i}", SenderName = "Sender", SenderAddress = "s@example.test",
-                    Date = DateTimeOffset.UtcNow.AddMinutes(-i), Snippet = $"snippet{id}", BodyLocalPath = path, Mailbox = "INBOX",
+                    Date = DateTimeOffset.UtcNow.AddMinutes(-i), Snippet = $"snippet{id}", BodyLocalPath = path, Mailbox = "INBOX", ImapUid = uid,
+                    BodyState = MailDownloadState.Complete, BodySize = raw.LongLength,
                 });
             }
             await Emails.SaveAsync(list);
@@ -100,7 +107,7 @@ public class AccountDeletionTests : IDisposable
         await Emails.IntegrityCheckAsync();
         Assert.Empty(_store.Data);
         Assert.All(paths, p => Assert.False(File.Exists(p)));
-        Assert.False(Directory.Exists(_cache.AccountDirectory("qq")));
+        Assert.False(Directory.Exists(new RawMailStore(_cache).AccountDirectory("qq")));
     }
 
     [Fact]
@@ -186,7 +193,7 @@ public class AccountDeletionTests : IDisposable
         var reopened = Repo();
         await reopened.EnsureSchemaAsync(); // 再次初始化（含 FTS 版本检查）不应复活任何数据
         Assert.Equal("gm", Assert.Single(await reopened.GetAllAsync()).Id);
-        var recent = await Emails.GetRecentAsync();
+        var recent = (await Emails.GetRecentPageAsync(int.MaxValue, 0)).Items;
         Assert.All(recent, e => Assert.Equal("gm", e.AccountId));
         Assert.Equal(2, recent.Count);
         await Emails.IntegrityCheckAsync();
@@ -234,7 +241,7 @@ public class AccountDeletionTests : IDisposable
     }
 
     [Fact]
-    public async Task EmailList_KeepsEveryAccountVisible_WhenCountsDifferWildly()
+    public async Task EmailList_PagedGloballyWithoutPerAccountCap_WhenCountsDifferWildly()
     {
         var repo = Repo();
         await repo.EnsureSchemaAsync();
@@ -245,10 +252,15 @@ public class AccountDeletionTests : IDisposable
         await Emails.SaveAsync(Enumerable.Range(0, 500).Select(i => new StoredEmail { Id = $"qq|INBOX|{i}", AccountId = "qq", Date = now.AddSeconds(-i) }));
         await Emails.SaveAsync(Enumerable.Range(0, 5).Select(i => new StoredEmail { Id = $"gm|INBOX|{i}", AccountId = "gm", Date = now.AddDays(-30).AddSeconds(-i) }));
 
-        var list = await Emails.GetRecentAsync(100);
+        var first = await Emails.GetRecentPageAsync(100, 0);
+        var fifth = await Emails.GetRecentPageAsync(100, 400);
+        var sixth = await Emails.GetRecentPageAsync(100, 500);
 
-        Assert.Equal(5, list.Count(e => e.AccountId == "gm"));
-        Assert.Equal(100, list.Count(e => e.AccountId == "qq"));
-        Assert.True(list.Zip(list.Skip(1)).All(p => p.First.Date >= p.Second.Date)); // 整体按时间倒序
+        Assert.Equal(505, first.Total);
+        Assert.Equal(100, first.Items.Count);
+        Assert.Equal(0, first.Items.Count(e => e.AccountId == "gm")); // 不再为每个账号保留名额；滚动分页按真实时间全局排序
+        Assert.Equal(100, fifth.Items.Count(e => e.AccountId == "qq"));
+        Assert.Equal(5, sixth.Items.Count(e => e.AccountId == "gm"));
+        Assert.True(first.Items.Zip(first.Items.Skip(1)).All(p => p.First.Date >= p.Second.Date));
     }
 }

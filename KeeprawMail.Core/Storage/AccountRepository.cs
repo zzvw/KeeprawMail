@@ -284,9 +284,15 @@ public sealed class AccountRepository
                 if (bodyCache.TryDeleteFile(path, out _)) filesDeleted++;
                 else pending.Add((CleanupKinds.File, path));
             }
-            var dir = bodyCache.AccountDirectory(accountId);
-            if (!bodyCache.TryDeleteDirectory(dir, out _))
-                pending.Add((CleanupKinds.Directory, dir));
+            foreach (var dir in new[]
+            {
+                new RawMailStore(bodyCache).AccountDirectory(accountId), // 新版：可读账号目录下的 .eml
+                bodyCache.AccountDirectory(accountId),                    // 旧版：哈希账号目录下的 .html 正文缓存
+            }.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!bodyCache.TryDeleteDirectory(dir, out _))
+                    pending.Add((CleanupKinds.Directory, dir));
+            }
         }
 
         if (pending.Count > 0)

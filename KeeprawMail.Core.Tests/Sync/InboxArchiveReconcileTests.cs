@@ -1,5 +1,4 @@
 using KeeprawMail.Core.Imap;
-using KeeprawMail.Core.Preview;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Sync;
 using KeeprawMail.Core.Tests.Fakes;
@@ -64,7 +63,7 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
     public async Task ArchiveInGmailWeb_NextManualSync_RemovedFromHome_ReasonableRequests()
     {
         await SeedAsync();
-        Assert.Contains(await _db.Emails.GetRecentAsync(), r => r.Subject == "inbox-9");
+        Assert.Contains((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, r => r.Subject == "inbox-9");
         var stateBefore = await _db.States.GetAsync("gmail", "INBOX");
 
         ArchiveInGmailWeb(10); // inbox-9
@@ -72,7 +71,7 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
         var r = await ManualSyncAsync();
 
         // 首页立即更新
-        var home = await _db.Emails.GetRecentAsync();
+        var home = (await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items;
         Assert.DoesNotContain(home, x => x.Subject == "inbox-9");
         Assert.Equal(49, home.Count);
         Assert.True(r["INBOX"].RemovalCheckPerformed);
@@ -131,11 +130,9 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
 
         Assert.True(r["INBOX"].RemovalCheckPerformed);
         Assert.Equal(1, r[Trash].NewMessages);
-        Assert.DoesNotContain(await _db.Emails.GetRecentAsync(), x => x.Subject == "inbox-4");
+        Assert.DoesNotContain((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, x => x.Subject == "inbox-4");
         var trashRows = await _db.MailboxAsync("gmail", Trash);
         Assert.Equal("inbox-4", Assert.Single(trashRows).Subject); // 数据保留在 Trash，首页不显示
-        var candidates = await _db.Emails.GetPreviewCandidatesAsync("gmail", 100, _db.Time.GetUtcNow());
-        Assert.DoesNotContain(candidates, c => c.Mailbox == Trash);
     }
 
     [Fact]
@@ -150,14 +147,14 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
         var sentId = EmailIdentity.Build("gmail", Sent, 2);
         var inboxBody = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("gmail", inboxId), "<p>self inbox</p>");
         var sentBody = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("gmail", sentId), "<p>self sent</p>");
-        await _db.Emails.UpdateBodyAsync(inboxId, inboxBody, "self inbox");
-        await _db.Emails.UpdateBodyAsync(sentId, sentBody, "self sent");
-        Assert.Single(await _db.Emails.GetRecentAsync(), x => x.Subject == "self");
+        await _db.Emails.UpdateRawMessageAsync(inboxId, inboxBody, 100, "self inbox");
+        await _db.Emails.UpdateRawMessageAsync(sentId, sentBody, 100, "self sent");
+        Assert.Single((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, x => x.Subject == "self");
 
         ArchiveInGmailWeb(6);
         await ManualSyncAsync();
 
-        Assert.DoesNotContain(await _db.Emails.GetRecentAsync(), x => x.Subject == "self");
+        Assert.DoesNotContain((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, x => x.Subject == "self");
         Assert.Null(await _db.Emails.GetByIdAsync(inboxId));
         Assert.False(File.Exists(inboxBody));                // 只清理被移出的 INBOX 记录自己的正文缓存（应用缓存目录内）
         var sent = await _db.Emails.GetByIdAsync(sentId);
@@ -183,7 +180,7 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
         Assert.Equal(2, r["INBOX"].NewMessages);
         Assert.Equal(2, r["INBOX"].RemovedLocal);
         Assert.True(r["INBOX"].RemovalCheckPerformed);
-        var home = await _db.Emails.GetRecentAsync();
+        var home = (await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items;
         Assert.Equal(20, home.Count);
         Assert.Equal(home.Count, home.Select(x => x.Id).Distinct().Count());
         Assert.DoesNotContain(home, x => x.ImapUid is 3 or 4);
@@ -223,25 +220,11 @@ public class InboxArchiveReconcileTests : IAsyncLifetime
         ArchiveInGmailWeb(2);
         var off = new MailboxSyncOptions { DetectRemovalsByCount = false };
         await ManualSyncAsync(off);
-        Assert.Contains(await _db.Emails.GetRecentAsync(), x => x.ImapUid == 2);
+        Assert.Contains((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, x => x.ImapUid == 2);
         _db.Time.Advance(TimeSpan.FromHours(6));
         await ManualSyncAsync(off);
-        Assert.DoesNotContain(await _db.Emails.GetRecentAsync(), x => x.ImapUid == 2);
+        Assert.DoesNotContain((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, x => x.ImapUid == 2);
     }
 
-    [Fact]
-    public async Task ArchivedMail_NotPreviewedAfterSync_PreviewRequestsOnlyForVisibleInbox()
-    {
-        await SeedAsync(10);
-        ArchiveInGmailWeb(10);
-        await ManualSyncAsync();
 
-        _server.ResetCounters();
-        var previews = new MailPreviewService(_db.Emails, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()), null, _db.Time);
-        var run = await previews.RunOnceAsync("gmail");
-        Assert.Equal(9, run.Candidates);
-        Assert.Equal(0, run.Failed); // 不再为已归档的 UID 得到 uid_missing
-        Assert.DoesNotContain(_server.PreviewRequests.SelectMany(p => p.Uids), u => u == 10);
-        Assert.All(_server.PreviewRequests, p => Assert.Equal("INBOX", p.Mailbox));
-    }
 }

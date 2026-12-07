@@ -20,8 +20,30 @@ public sealed record StoredEmail
     /// <summary>IMAP UID（UIDVALIDITY 范围内唯一）。为 null 时从 <see cref="Id"/> 解析（旧数据）。</summary>
     public uint? ImapUid { get; init; }
 
-    /// <summary>列表摘要预览状态（结构版本 4）。</summary>
+    /// <summary>列表摘要状态（兼容旧结构版本 4 的字段）。摘要由本地完整 .eml 生成。</summary>
     public PreviewState PreviewState { get; init; } = PreviewState.Pending;
+
+    /// <summary>服务器声明的 RFC822.SIZE；完整下载后同一字段保存实际 .eml 字节数。</summary>
+    public long BodySize { get; init; }
+
+    /// <summary>原始 .eml 下载状态。</summary>
+    public MailDownloadState BodyState { get; init; } = MailDownloadState.Pending;
+
+    /// <summary>最近一次完整下载失败的用户可读原因（不含邮件内容）。</summary>
+    public string BodyError { get; init; } = "";
+}
+
+/// <summary>原始 .eml 下载状态（Emails.BodyState，INTEGER）。</summary>
+public enum MailDownloadState
+{
+    /// <summary>尚未完整下载。</summary>
+    Pending = 0,
+    /// <summary>本地已有完整 .eml。</summary>
+    Complete = 1,
+    /// <summary>按当前账号策略暂不下载（时间范围或大小限制）。</summary>
+    Skipped = 2,
+    /// <summary>最近一次下载失败，之后可继续从未完成位置继续。</summary>
+    Failed = 3,
 }
 
 /// <summary>
@@ -42,7 +64,7 @@ public enum PreviewState
     /// <summary>获取失败；按 PreviewNextRetryAt 退避后重试。</summary>
     Failed = 3,
     /// <summary>
-    /// 有文本部分，但在有界预算（每封 8 KiB / 2 次请求）内没有得到可用摘要（如 HTML 头部 CSS 超过 8 KiB），或传输编码未知、服务器不提供结构。
+    /// 旧版有界预览没有取得可用摘要（历史状态；新版摘要直接来自完整 .eml）。
     /// 与 NoText 区分：列表显示“打开邮件查看内容”，打开后由完整正文生成摘要；当前算法下不自动重试（结果不会变）。
     /// </summary>
     Unavailable = 4,
@@ -76,9 +98,11 @@ public static class MailStoreSchema
     ///  * 5：Emails 增加 PreviewAlgo（产生当前预览状态的算法版本）与 PreviewDiag（脱敏诊断），PreviewState 新增 4 Unavailable；
     ///       只在从 &lt; 5 升级时执行一次（与 user_version 同一事务）：旧算法写入的、没有正文缓存的 NoText 重置为 Pending（重新预览一次），
     ///       旧的 Failed 清除退避立即重试；有正文缓存的旧 NoText 保持原状，由预览任务从本地缓存零网络重新生成摘要（PreviewAlgo &lt; 当前版本的行，只做一次）。
+    ///  * 6：Emails 增加 BodySize / BodyState / BodyError。升级到 v6 时清空旧的 .html 正文缓存路径引用（文件本身不删除），
+    ///       因为那些文件只含提取后的 HTML，不是可重建索引的原始邮件；已有 Snippet 保留，完整 .eml 下载后会重新生成。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -99,6 +123,9 @@ public static class MailStoreSchema
             PreviewNextRetryAt TEXT,
             PreviewAlgo INTEGER NOT NULL DEFAULT 0,
             PreviewDiag TEXT,
+            BodySize INTEGER NOT NULL DEFAULT 0,
+            BodyState INTEGER NOT NULL DEFAULT 0,
+            BodyError TEXT,
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
@@ -194,6 +221,14 @@ public static class MailStoreSchema
         UPDATE Emails SET PreviewAttempts = 0, PreviewNextRetryAt = NULL
         WHERE PreviewState = 3 AND PreviewAlgo < 1;";
 
+    /// <summary>
+    /// v6：旧版 BodyLocalPath 只可能是提取后的 .html 缓存，不是 RFC 822 原始邮件，不能当作完整下载结果。
+    /// 清空的是数据库引用，不删除用户磁盘上的旧缓存文件；已有 Snippet 保留。之后完整下载会写入 .eml 路径。
+    /// </summary>
+    private const string ClearLegacyHtmlBodyPathsSql = @"
+        UPDATE Emails SET BodyLocalPath = '', BodySize = 0, BodyState = 0, BodyError = NULL
+        WHERE IFNULL(BodyLocalPath, '') <> '';";
+
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
@@ -264,6 +299,16 @@ public static class MailStoreSchema
                 await ExecAsync(c, tx, RetryLegacyFailedSql, ct).ConfigureAwait(false);
             }
 
+            // ---- v6：原始 .eml 下载索引；旧 .html 缓存路径只失效引用，不删除文件 ----
+            if (!cols.Contains("BodySize"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodySize INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+            if (!cols.Contains("BodyState"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodyState INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+            if (!cols.Contains("BodyError"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodyError TEXT", ct).ConfigureAwait(false);
+            if (version < 6)
+                await ExecAsync(c, tx, ClearLegacyHtmlBodyPathsSql, ct).ConfigureAwait(false);
+
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -285,8 +330,8 @@ public sealed partial class EmailStore
 
     public EmailStore(string connectionString) => _connectionString = connectionString;
 
-    /// <summary>列表默认每个账号最多显示的邮件数（完整分页留给后续 PR）。</summary>
-    public const int DefaultPerAccountLimit = 100;
+    /// <summary>首页滚动分页的单页大小。</summary>
+    public const int DefaultPageSize = 100;
 
     /// <summary>
     /// 默认首页的文件夹条件：服务器的收件箱 <c>INBOX</c>。RFC 3501 规定 INBOX 不区分大小写，因此 "Inbox" / "inbox" 也匹配；
@@ -302,17 +347,10 @@ public sealed partial class EmailStore
     /// </summary>
     public const string ListOrderSql = "julianday(Date) DESC, Date DESC, Id DESC";
 
-    /// <summary>
-    /// 首页列表与预览候选共用的数据源：INBOX 过滤 + 每账号按真实时间倒序编号（rn）。两处只在外层追加各自的条件。
-    /// </summary>
-    internal static string DefaultListSourceSql(string columns) => $@"
-                SELECT {columns}, ROW_NUMBER() OVER (PARTITION BY AccountId ORDER BY {ListOrderSql}) AS rn
-                FROM Emails WHERE {DefaultListFilterSql}";
-
     /// <summary>与 <see cref="DefaultListFilterSql"/> 相同的规则（C# 侧判断用）。</summary>
     public static bool IsDefaultListMailbox(string? mailbox) => string.Equals(mailbox, "INBOX", StringComparison.OrdinalIgnoreCase);
 
-    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState";
+    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError";
 
     public async Task SaveAsync(IEnumerable<StoredEmail> emails, CancellationToken ct = default)
     {
@@ -323,17 +361,21 @@ public sealed partial class EmailStore
         cmd.Transaction = tx;
         cmd.CommandText = $@"
             INSERT INTO Emails ({Columns})
-            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState)
+            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError)
             ON CONFLICT(Id) DO UPDATE SET
                 Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                 Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                 IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId, IsStarred = excluded.IsStarred,
-                ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState";
+                ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
+                BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError";
         var p = new Dictionary<string, SqliteParameter>();
         foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred" })
             p[name] = cmd.Parameters.Add(name, SqliteType.Text);
         p["$ImapUid"] = cmd.Parameters.Add("$ImapUid", SqliteType.Integer);
         p["$PreviewState"] = cmd.Parameters.Add("$PreviewState", SqliteType.Integer);
+        p["$BodySize"] = cmd.Parameters.Add("$BodySize", SqliteType.Integer);
+        p["$BodyState"] = cmd.Parameters.Add("$BodyState", SqliteType.Integer);
+        p["$BodyError"] = cmd.Parameters.Add("$BodyError", SqliteType.Text);
 
         foreach (var e in emails)
         {
@@ -353,27 +395,36 @@ public sealed partial class EmailStore
             // 带摘要写入但未声明状态的行视为 Ready（兼容只设置 Snippet 的调用方）
             var preview = e.PreviewState == PreviewState.Pending && !string.IsNullOrEmpty(e.Snippet) ? PreviewState.Ready : e.PreviewState;
             p["$PreviewState"].Value = (long)preview;
+            p["$BodySize"].Value = e.BodySize;
+            p["$BodyState"].Value = (long)e.BodyState;
+            p["$BodyError"].Value = string.IsNullOrEmpty(e.BodyError) ? DBNull.Value : e.BodyError;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 默认首页（统一收件箱 / Unified Inbox）：每个账号的 INBOX 各取最近 <paramref name="perAccountLimit"/> 封，再整体按真实时间倒序。
-    /// 只按 <see cref="DefaultListFilterSql"/> 过滤显示范围，不删除、不合并任何记录：Sent / Drafts / Trash / Junk / Archive 等
-    /// 其它文件夹的邮件继续同步、保存在 Emails 表中（游标、正文缓存、预览状态都不变），之后可通过文件夹入口访问。
-    /// 预览候选（<see cref="GetPreviewCandidatesAsync"/>）使用同一个 <see cref="DefaultListSourceSql"/>，因此后台预览只针对首页可见的邮件。
+    /// 默认首页（统一收件箱 / Unified Inbox）：所有账号的 INBOX 合并后按真实时间倒序分页，不再限制每个账号只显示最近 100 封。
+    /// 只按 <see cref="DefaultListFilterSql"/> 过滤显示范围，不删除、不合并任何记录。
     /// </summary>
-    public async Task<List<StoredEmail>> GetRecentAsync(int perAccountLimit = DefaultPerAccountLimit, CancellationToken ct = default)
+    public async Task<(List<StoredEmail> Items, int Total)> GetRecentPageAsync(int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default)
     {
         using var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
+        int total;
+        using (var count = c.CreateCommand())
+        {
+            count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {DefaultListFilterSql}";
+            total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        }
         using var cmd = c.CreateCommand();
         cmd.CommandText = $@"
-            SELECT {Columns} FROM ({DefaultListSourceSql(Columns)}) WHERE rn <= $Limit
-            ORDER BY {ListOrderSql}";
-        cmd.Parameters.AddWithValue("$Limit", perAccountLimit);
-        return await ReadAsync(cmd, ct).ConfigureAwait(false);
+            SELECT {Columns} FROM Emails WHERE {DefaultListFilterSql}
+            ORDER BY {ListOrderSql}
+            LIMIT $Limit OFFSET $Offset";
+        cmd.Parameters.AddWithValue("$Limit", limit);
+        cmd.Parameters.AddWithValue("$Offset", offset);
+        return (await ReadAsync(cmd, ct).ConfigureAwait(false), total);
     }
 
     public async Task<List<StoredEmail>> GetForAccountAsync(string accountId, CancellationToken ct = default)
@@ -433,6 +484,9 @@ public sealed partial class EmailStore
                 IsStarred = !r.IsDBNull(10) && r.GetInt64(10) == 1,
                 ImapUid = r.IsDBNull(11) ? null : (uint)r.GetInt64(11),
                 PreviewState = r.IsDBNull(12) ? PreviewState.Pending : ToPreviewState(r.GetInt64(12)),
+                BodySize = r.IsDBNull(13) ? 0 : r.GetInt64(13),
+                BodyState = r.IsDBNull(14) ? MailDownloadState.Pending : (r.GetInt64(14) is >= 0 and <= 3 ? (MailDownloadState)r.GetInt64(14) : MailDownloadState.Pending),
+                BodyError = r.IsDBNull(15) ? "" : r.GetString(15),
             });
         }
         return list;

@@ -95,7 +95,7 @@ namespace KeeprawMail.Models
                 {
                     KeeprawMail.Core.Storage.PreviewState.NoText => "无文本预览",
                     KeeprawMail.Core.Storage.PreviewState.Failed => "预览暂不可用",
-                    // 有文本，但在预览的有界下载（每封 8 KiB）内没有得到可用摘要：如实提示打开查看（打开后由完整正文生成摘要）
+                    // 旧版有界预览没有得到可用摘要：如实提示打开查看（打开后由完整正文生成摘要）
                     KeeprawMail.Core.Storage.PreviewState.Unavailable => "打开邮件查看内容",
                     _ => "正在加载预览…",
                 };
@@ -106,9 +106,18 @@ namespace KeeprawMail.Models
         public double SnippetOpacity => string.IsNullOrEmpty(_snippet) ? 0.6 : 1.0;
 
         /// <summary>
-        /// 本地正文缓存路径（为空表示尚未下载，打开邮件时按需下载）
+        /// 本地原始 .eml 路径（为空表示尚未完整下载，打开邮件时优先下载这一封）。
         /// </summary>
         public string BodyLocalPath { get; set; } = string.Empty;
+
+        /// <summary>服务器声明或本地实际的原始邮件字节数。</summary>
+        public long BodySize { get; set; }
+
+        /// <summary>原始 .eml 下载状态。</summary>
+        public KeeprawMail.Core.Storage.MailDownloadState BodyState { get; set; } = KeeprawMail.Core.Storage.MailDownloadState.Pending;
+
+        /// <summary>最近一次完整下载失败原因（不含邮件内容）。</summary>
+        public string BodyError { get; set; } = string.Empty;
 
         /// <summary>
         /// IMAP UID（为 null 时从 Id 解析）

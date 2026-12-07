@@ -1,5 +1,6 @@
 using KeeprawMail.Core.Auth;
 using KeeprawMail.Core.Storage;
+using KeeprawMail.Core.Sync;
 using Microsoft.Data.Sqlite;
 using System;
 using System.IO;
@@ -76,7 +77,17 @@ namespace KeeprawMail.Data
         /// </summary>
         public async Task InitializeAsync()
         {
+            var databaseExisted = File.Exists(_dbPath) && new FileInfo(_dbPath).Length > 0;
             await InitializeSchemaAsync();
+
+            // SQLite 只是索引。数据库文件丢失但原始 .eml 文件夹仍在时，启动时扫描 .eml 重建邮件索引；
+            // 账号凭据无法从邮件文件恢复，重建出来的是占位账号，重新添加 / 授权账号后继续同步。
+            if (!databaseExisted)
+            {
+                var rebuilt = await new RawMailRebuilder(ConnectionString, AppPaths.RawMessages).RebuildAsync();
+                if (rebuilt > 0)
+                    System.Diagnostics.Debug.WriteLine($"[DatabaseContext] Rebuilt {rebuilt} emails from .eml files");
+            }
 
             // 8. 凭据迁移：把旧版明文密码 / Token 迁到 DPAPI 安全存储。
             //    每个账号"写入 → 读回校验 → 再清明文"，失败的账号保持原样，下次启动重试。
@@ -217,7 +228,7 @@ namespace KeeprawMail.Data
 
         private EmailStore Emails => new(ConnectionString);
 
-        /// <summary>邮件存储（同步引擎与按需正文下载共用，与列表读取同一张 Emails 表）。</summary>
+        /// <summary>邮件存储（同步引擎、完整下载与列表读取共用同一张 Emails 表）。</summary>
         public EmailStore CreateEmailStore() => new(ConnectionString);
 
         /// <summary>每账号、每文件夹的同步状态存储。</summary>
@@ -242,20 +253,24 @@ namespace KeeprawMail.Data
                 IsStarred = e.IsStarred,
                 ImapUid = e.ImapUid,
                 PreviewState = e.PreviewState,
+                BodySize = e.BodySize,
+                BodyState = e.BodyState,
+                BodyError = e.BodyError,
             }).ToList());
 
         /// <summary>
-        /// 获取默认首页（统一收件箱）邮件：每个账号的 INBOX 各取最近 100 封（避免某个账号的大量新邮件把其它账号挤出列表），整体按真实时间倒序。
+        /// 获取默认首页（统一收件箱）一页邮件：所有账号的 INBOX 按真实时间倒序分页，不再有每账号 100 封上限。
         /// 其它文件夹（Sent / Drafts / Trash / Junk / Archive）的邮件仍在本地保存，只是不在首页显示。
         /// </summary>
-        public async Task<System.Collections.Generic.List<Models.EmailMessage>> GetEmailsAsync(System.Threading.CancellationToken cancellationToken = default)
+        public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount)> GetEmailPageAsync(
+            int limit, int offset, System.Threading.CancellationToken cancellationToken = default)
         {
-            var rows = await Emails.GetRecentAsync(EmailStore.DefaultPerAccountLimit, cancellationToken);
-            return rows.Select(ToModel).ToList();
+            var page = await Emails.GetRecentPageAsync(limit, offset, cancellationToken);
+            return (page.Items.Select(ToModel).ToList(), page.Total);
         }
 
         /// <summary>
-        /// 本地邮件搜索（所有账号、所有已同步文件夹；不受首页每账号 100 封限制）。只读本地 SQLite，不连接邮件服务器。
+        /// 本地邮件搜索（所有账号、所有已同步文件夹）。只读本地 SQLite，不连接邮件服务器。
         /// 一次查询直接返回一页邮件记录（实现见 Core.Storage.EmailStore.SearchAsync）。
         /// </summary>
         public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount)> SearchEmailsAsync(
@@ -280,6 +295,9 @@ namespace KeeprawMail.Data
             IsStarred = r.IsStarred,
             ImapUid = r.ImapUid,
             PreviewState = r.PreviewState,
+            BodySize = r.BodySize,
+            BodyState = r.BodyState,
+            BodyError = r.BodyError,
         };
 
         /// <summary>
@@ -473,6 +491,29 @@ namespace KeeprawMail.Data
             command.Parameters.AddWithValue("$IsRead", isRead ? 1 : 0);
 
             await command.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>读取每账号完整下载策略；未保存时使用默认“下载全部”。</summary>
+        public async Task<RawDownloadPolicy> GetDownloadPolicyAsync(string accountId)
+        {
+            var scope = await GetSettingAsync($"download.scope.{accountId}");
+            var daysText = await GetSettingAsync($"download.recentdays.{accountId}");
+            var mbText = await GetSettingAsync($"download.maxmb.{accountId}");
+            var recentDays = int.TryParse(daysText, out var d) ? Math.Max(1, d) : 30;
+            var maxBytes = double.TryParse(mbText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mb) && mb > 0
+                ? (long)(mb * 1024.0 * 1024.0)
+                : 0;
+            return new RawDownloadPolicy(scope == "recent" ? FullDownloadScope.RecentDays : FullDownloadScope.All, recentDays, maxBytes);
+        }
+
+        /// <summary>保存每账号完整下载策略。</summary>
+        public async Task SaveDownloadPolicyAsync(string accountId, RawDownloadPolicy policy)
+        {
+            await SaveSettingAsync($"download.scope.{accountId}", policy.Scope == FullDownloadScope.RecentDays ? "recent" : "all");
+            await SaveSettingAsync($"download.recentdays.{accountId}", policy.RecentDays.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await SaveSettingAsync($"download.maxmb.{accountId}", policy.MaxMessageBytes > 0
+                ? (policy.MaxMessageBytes / 1024.0 / 1024.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                : "0");
         }
 
         /// <summary>

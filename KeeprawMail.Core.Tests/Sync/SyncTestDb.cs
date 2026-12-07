@@ -25,6 +25,7 @@ public sealed class SyncTestDb : IDisposable
 
     public string Cs => $"Data Source={Path.Combine(Root, "keepraw.db")};Pooling=False";
     public EmailStore Emails => new(Cs);
+    public RawMailStore RawStore => new(Cache);
     public MailboxSyncStateStore States => new(Cs);
     public AccountRepository Repo => new(Cs, new AccountSecretsService(Credentials, new NoRefresh()));
 
