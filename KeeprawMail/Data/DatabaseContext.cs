@@ -486,22 +486,6 @@ namespace KeeprawMail.Data
             foreach (var id in accountIds)
                 await DeleteCredentialsAsync(id);
         }
-        /// <summary>
-        /// 更新邮件已读状态
-        /// </summary>
-        public async Task UpdateEmailReadStatusAsync(string emailId, bool isRead)
-        {
-            using var connection = GetConnection();
-            await connection.OpenAsync();
-
-            var command = connection.CreateCommand();
-            command.CommandText = "UPDATE Emails SET IsRead = $IsRead WHERE Id = $Id";
-            command.Parameters.AddWithValue("$Id", emailId);
-            command.Parameters.AddWithValue("$IsRead", isRead ? 1 : 0);
-
-            await command.ExecuteNonQueryAsync();
-        }
-
         /// <summary>读取每账号完整下载策略；未保存时使用默认“下载全部”。</summary>
         public async Task<RawDownloadPolicy> GetDownloadPolicyAsync(string accountId)
         {
@@ -559,34 +543,6 @@ namespace KeeprawMail.Data
                 VALUES ($Key, $Value)";
             command.Parameters.AddWithValue("$Key", key);
             command.Parameters.AddWithValue("$Value", value);
-
-            await command.ExecuteNonQueryAsync();
-        }
-
-        public async Task UpdateEmailStarredStatusAsync(string emailId, bool isStarred)
-        {
-            using var connection = GetConnection();
-            await connection.OpenAsync();
-
-            var command = connection.CreateCommand();
-            command.CommandText = "UPDATE Emails SET IsStarred = $IsStarred WHERE Id = $Id";
-            command.Parameters.AddWithValue("$Id", emailId);
-            command.Parameters.AddWithValue("$IsStarred", isStarred ? 1 : 0);
-
-            await command.ExecuteNonQueryAsync();
-        }
-
-        /// <summary>
-        /// 从本地数据库删除邮件记录
-        /// </summary>
-        public async Task DeleteEmailAsync(string emailId)
-        {
-            using var connection = GetConnection();
-            await connection.OpenAsync();
-
-            var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM Emails WHERE Id = $Id";
-            command.Parameters.AddWithValue("$Id", emailId);
 
             await command.ExecuteNonQueryAsync();
         }

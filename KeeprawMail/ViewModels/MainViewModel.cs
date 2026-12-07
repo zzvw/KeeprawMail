@@ -261,6 +261,7 @@ namespace KeeprawMail.ViewModels
 
         // ---- 增量同步、后台完整下载与阅读优先下载（实现见 KeeprawMail.Core.Sync）----
 
+        private readonly Core.Sync.AccountCriticalSection _accountCriticalSection = new();
         private Core.Sync.AccountSyncService? _syncService;
         private Core.Sync.RawMessageDownloader? _rawDownloader;
         private Core.Sync.FullDownloadService? _downloadService;
@@ -276,7 +277,8 @@ namespace KeeprawMail.ViewModels
                 _databaseContext.CreateSyncStateStore(),
                 Data.AppPaths.BodyCache,
                 log: line => DiagnosticLog.Write("sync", line)),
-            line => DiagnosticLog.Write("sync", line));
+            line => DiagnosticLog.Write("sync", line),
+            _accountCriticalSection);
 
         private Core.Sync.RawMessageDownloader RawDownloader => _rawDownloader ??= new Core.Sync.RawMessageDownloader(
             _databaseContext.CreateEmailStore(),
@@ -755,109 +757,151 @@ namespace KeeprawMail.ViewModels
             return indexing ? text + "；索引建立中，结果可能不全" : text;
         }
 
-        /// <summary>
-        /// 删除选中邮件
-        /// </summary>
-        [RelayCommand]
-        private void Delete()
+        // ---- 邮件操作（服务器成功后本地事务落库；实现见 KeeprawMail.Core.Operations.MailOperationService）----
+
+        private Core.Operations.MailOperationService? _mailOperationService;
+
+        private Core.Operations.MailOperationService MailOperations => _mailOperationService ??= new Core.Operations.MailOperationService(
+            _databaseContext.CreateEmailStore(),
+            Data.AppPaths.RawMessages,
+            OpenAccountSessionAsync,
+            _accountCriticalSection);
+
+        /// <summary>操作失败时弹出逐封原因；状态栏只显示摘要。</summary>
+        public event System.EventHandler<System.Collections.Generic.IReadOnlyList<string>>? MailOperationFailed;
+
+        /// <summary>邮件因为删除 / 归档 / 移动而从当前 ID 消失；界面用它关闭已打开的旧标签页。</summary>
+        public event System.EventHandler<System.Collections.Generic.IReadOnlyList<string>>? MailEntriesRemoved;
+
+        public Task DeleteMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected) =>
+            RunMailOperationAsync(selected, "删除", targets => MailOperations.DeleteAsync(targets), removesFromList: true, applySuccess: null);
+
+        public Task ArchiveMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected) =>
+            RunMailOperationAsync(selected, "归档", targets => MailOperations.ArchiveAsync(targets,
+                accountId => Accounts.FirstOrDefault(a => a.Id == accountId)?.Provider == EmailProvider.Gmail), removesFromList: true, applySuccess: null);
+
+        public Task MoveMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected, string destinationMailbox) =>
+            RunMailOperationAsync(selected, "移动", targets => MailOperations.MoveAsync(targets, destinationMailbox), removesFromList: true, applySuccess: null);
+
+        public Task SetMessagesReadAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected, bool read) =>
+            RunMailOperationAsync(selected, read ? "标记已读" : "标记未读", targets => MailOperations.SetReadAsync(targets, read), removesFromList: false, email => email.IsRead = read);
+
+        public Task SetMessagesStarredAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected, bool starred) =>
+            RunMailOperationAsync(selected, starred ? "加星标" : "去星标", targets => MailOperations.SetStarredAsync(targets, starred), removesFromList: false, email => email.IsStarred = starred);
+
+        public async Task<System.Collections.Generic.IReadOnlyList<Core.Imap.RemoteMailboxInfo>> GetMailboxesAsync(string accountId)
         {
-            if (SelectedEmail != null)
-            {
-                Emails.Remove(SelectedEmail);
-                SelectedEmail = null;
-                StatusMessage = "Email deleted";
-            }
+            return await MailOperations.ListMailboxesAsync(accountId);
         }
 
         /// <summary>
-        /// 标记为未读
+        /// 执行一批邮件操作。删除 / 归档 / 移动先从列表乐观移除；任何失败邮件按原位置放回，
+        /// 成功邮件保持移除并通过数据库刷新得到服务器返回的新 UID / 新文件夹。标记类不先改 UI，服务器与本地都成功后才改。
         /// </summary>
-        [RelayCommand]
-        private async Task MarkAsUnreadAsync()
+        private async Task RunMailOperationAsync(
+            System.Collections.Generic.IReadOnlyList<EmailMessage> selected,
+            string actionName,
+            System.Func<System.Collections.Generic.List<Core.Operations.MailOperationTarget>, Task<Core.Operations.MailOperationResult>> execute,
+            bool removesFromList,
+            System.Action<EmailMessage>? applySuccess)
         {
-            var email = SelectedEmail;
-            if (email != null)
+            var selection = selected.DistinctBy(e => e.Id).ToList();
+            if (selection.Count == 0)
             {
-                // 1. 本地更新
-                email.IsRead = false;
-                
-                // 2. 服务器更新
-                StatusMessage = "正在标记为未读...";
-                try
-                {
-                    // 获取当前账号
-                    var accounts = await _databaseContext.GetAccountsAsync();
-                    var account = accounts.FirstOrDefault(a => a.Id == email.AccountId);
-                    
-                    if (email.IsLocal)
-                    {
-                        StatusMessage = "本地导入邮件已标记为未读";
-                    }
-                    else if (account != null)
-                    {
-                        using var imapService = new Services.ImapService(); // 使用新的实例
-                        await imapService.ConnectAsync(account);
-                        await imapService.MarkAsUnreadAsync(email.Mailbox, email.Id);
-                        StatusMessage = "已标记为未读";
-                    }
-                    else
-                    {
-                        StatusMessage = "找不到对应账号，仅本地标记";
-                    }
-
-                    // 3. 更新数据库状态
-                    await _databaseContext.UpdateEmailReadStatusAsync(email.Id, false);
-                }
-                catch (System.Exception ex)
-                {
-                    StatusMessage = $"标记失败: {ex.Message}";
-                    System.Diagnostics.Debug.WriteLine($"MarkAsUnread Error: {ex}");
-                }
+                StatusMessage = $"请先选择要{actionName}的邮件";
+                return;
             }
-        }
 
-        /// <summary>
-        /// 标记为已读
-        /// </summary>
-        public async Task MarkAsReadAsync(EmailMessage email)
-        {
-            if (email == null || email.IsRead) return;
+            var executable = new System.Collections.Generic.List<(EmailMessage Email, int Index, Core.Operations.MailOperationTarget Target)>();
+            var failureLines = new System.Collections.Generic.List<string>();
+            foreach (var email in selection)
+            {
+                if (email.ImapUid is uint uid)
+                    executable.Add((email, Emails.IndexOf(email), new Core.Operations.MailOperationTarget(email.AccountId, email.Id, email.Mailbox, uid, email.IsLocal)));
+                else
+                    failureLines.Add($"《{email.Subject}》：没有 IMAP UID，不能执行服务器操作。");
+            }
+            if (executable.Count == 0)
+            {
+                MailOperationFailed?.Invoke(this, failureLines);
+                StatusMessage = $"{actionName}失败：所选邮件没有可操作的 IMAP UID";
+                return;
+            }
 
-            // 1. 本地更新 (UI)
-            email.IsRead = true;
+            if (removesFromList)
+            {
+                foreach (var item in executable) Emails.Remove(item.Email);
+            }
 
-            // 2. 数据库更新
+            Core.Operations.MailOperationResult result;
             try
             {
-                await _databaseContext.UpdateEmailReadStatusAsync(email.Id, true);
+                StatusMessage = $"正在{actionName} {executable.Count} 封邮件…";
+                result = await execute(executable.Select(x => x.Target).ToList());
             }
             catch (System.Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"MarkAsRead DB Error: {ex}");
+                if (removesFromList) RestoreRemovedEmails(executable, executable.Select(x => x.Email.Id).ToHashSet());
+                var lines = executable.Select(x => $"《{x.Email.Subject}》：{ex.GetType().Name}: {ex.Message}").ToList();
+                lines.AddRange(failureLines);
+                MailOperationFailed?.Invoke(this, lines);
+                StatusMessage = $"{actionName}失败：{ex.Message}";
+                return;
             }
 
-            // 3. 服务器更新 (后台执行，不阻塞 UI)；本地导入邮件没有服务器 UID，不做网络请求
-            if (!email.IsLocal)
-            _ = Task.Run(async () =>
+            var failedIds = result.Failures.Select(f => f.Target.EmailId).ToHashSet(System.StringComparer.Ordinal);
+            foreach (var failure in result.Failures)
             {
-                try
-                {
-                    var accounts = await _databaseContext.GetAccountsAsync();
-                    var account = accounts.FirstOrDefault(a => a.Id == email.AccountId);
+                var email = executable.FirstOrDefault(x => x.Email.Id == failure.Target.EmailId).Email;
+                failureLines.Add($"《{email?.Subject ?? failure.Target.EmailId}》：{failure.Error}");
+            }
 
-                    if (account != null)
-                    {
-                        using var imapService = new Services.ImapService();
-                        await imapService.ConnectAsync(account);
-                        await imapService.MarkAsReadAsync(email.Mailbox, email.Id);
-                        System.Diagnostics.Debug.WriteLine($"已同步已读状态到服务器: {email.Subject}");
-                    }
-                }
-                catch (System.Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"MarkAsRead IMAP Error: {ex}");
-                }
-            });
+            if (removesFromList)
+            {
+                RestoreRemovedEmails(executable, failedIds);
+            }
+            else if (applySuccess != null)
+            {
+                var succeeded = result.SucceededIds.ToHashSet(System.StringComparer.Ordinal);
+                foreach (var item in executable.Where(x => succeeded.Contains(x.Email.Id))) applySuccess(item.Email);
+            }
+
+            var successCount = result.SucceededIds.Count;
+            if (successCount > 0 && removesFromList)
+            {
+                MailEntriesRemoved?.Invoke(this, result.SucceededIds);
+                await LoadLocalEmailsAsync(updateStatus: false);
+            }
+
+            if (failureLines.Count > 0)
+            {
+                MailOperationFailed?.Invoke(this, failureLines);
+                StatusMessage = successCount > 0
+                    ? $"{actionName}部分成功：{successCount} 封成功，{failureLines.Count} 封失败"
+                    : $"{actionName}失败：{result.Failures.FirstOrDefault()?.Error ?? failureLines[0]}";
+            }
+            else
+            {
+                StatusMessage = $"{actionName}完成：{successCount} 封邮件";
+            }
+        }
+
+        private void RestoreRemovedEmails(
+            System.Collections.Generic.List<(EmailMessage Email, int Index, Core.Operations.MailOperationTarget Target)> executable,
+            System.Collections.Generic.HashSet<string> idsToRestore)
+        {
+            foreach (var item in executable.Where(x => idsToRestore.Contains(x.Email.Id)).OrderBy(x => x.Index))
+            {
+                if (!Emails.Contains(item.Email))
+                    Emails.Insert(System.Math.Clamp(item.Index, 0, Emails.Count), item.Email);
+            }
+        }
+
+        /// <summary>打开邮件时标记已读：先改服务器，成功后核心服务同事务改本地；失败时邮件保持未读并显示原因。</summary>
+        public async Task MarkAsReadAsync(EmailMessage email)
+        {
+            if (email == null || email.IsRead) return;
+            await SetMessagesReadAsync(new System.Collections.Generic.List<EmailMessage> { email }, read: true);
         }
 
         /// <summary>
