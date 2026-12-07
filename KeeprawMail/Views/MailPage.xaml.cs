@@ -567,6 +567,13 @@ namespace KeeprawMail.Views
             }
             foreach (var accountGroup in selected.GroupBy(x => x.AccountId))
             {
+                var groupEmails = accountGroup.ToList();
+                if (groupEmails.All(x => x.IsLocal))
+                {
+                    await ViewModel.MoveMessagesAsync(groupEmails, "");
+                    continue;
+                }
+
                 List<Core.Imap.RemoteMailboxInfo> folders;
                 try
                 {

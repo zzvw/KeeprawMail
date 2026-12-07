@@ -368,6 +368,23 @@ public class MailOperationTests : IAsyncLifetime
         Assert.Equal(0, _connections);
     }
 
+    [Fact]
+    public async Task LocalImportedMessage_MoveFailsBeforeAnyImapConnectionAndKeepsLocalFile()
+    {
+        var row = await SeedLocalImportAsync();
+        _connections = 0;
+        var target = new MailOperationTarget(row.AccountId, row.Id, row.Mailbox, row.ImapUid!.Value, IsLocal: true);
+
+        var result = await Service().MoveAsync(new[] { target }, "Archive");
+
+        Assert.Empty(result.SucceededIds);
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("本地导入邮件只在本地", failure.Error);
+        Assert.NotNull(await _db.Emails.GetByIdAsync(row.Id));
+        Assert.True(File.Exists(row.BodyLocalPath));
+        Assert.Equal(0, _connections);
+    }
+
     private async Task<StoredEmail> SeedLocalImportAsync()
     {
         var source = Path.Combine(_db.Root, "local-import.eml");
