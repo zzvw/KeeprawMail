@@ -2,6 +2,7 @@ using System.Text;
 using KeeprawMail.Core.Imap;
 using KeeprawMail.Core.Reading;
 using KeeprawMail.Core.Storage;
+using KeeprawMail.Core.Sync;
 using KeeprawMail.Core.Tests.Fakes;
 using MailKit;
 using MailKit.Net.Imap;
@@ -14,7 +15,7 @@ namespace KeeprawMail.Core.Tests.Sync;
 
 /// <summary>
 /// 真实 MailKit 4.18.1 客户端 ↔ 本地脚本化 IMAP 服务器。验证实际发出的 IMAP 命令（UID SEARCH / UID FETCH / BODY.PEEK[section]），
-/// 统计命令数与字节数，并证明首次同步、增量同步和打开正文都不会下载附件。
+/// 统计命令数与字节数；元数据同步本身仍不下载正文，完整下载由独立后台任务负责。
 /// </summary>
 public class MailKitSessionTests : IAsyncLifetime
 {
@@ -110,7 +111,7 @@ public class MailKitSessionTests : IAsyncLifetime
             Assert.Equal(29, r.NewMessages);
         }
         Assert.Contains(_server.Commands, c => c.StartsWith("UID SEARCH UID 1201:*"));
-        var envelopeFetch = Assert.Single(_server.Commands.Where(c => c.Contains("ENVELOPE")));
+        var envelopeFetch = Assert.Single(_server.Commands, c => c.Contains("ENVELOPE"));
         Assert.StartsWith("UID FETCH 1201:1229 ", envelopeFetch);
         Assert.Empty(_server.SectionsSent);
     }
@@ -182,117 +183,6 @@ public class MailKitSessionTests : IAsyncLifetime
         Assert.Equal("已发送的邮件", row.Subject);
     }
 
-    // ---------------------------------------------------------------- 正文：只取 MIME 文本部分
-
-    [Fact]
-    public async Task Body_MultipartAlternative_ChineseHtml_AttachmentNeverDownloaded()
-    {
-        _server.AddMailbox("INBOX");
-        var html = new TextPart(TextFormat.Html);
-        html.SetText(Encoding.GetEncoding("gb2312"), "<html><body><p>您好，这是一封<b>中文</b>邮件。</p></body></html>");
-        html.ContentTransferEncoding = ContentEncoding.Base64;
-        var plain = new TextPart(TextFormat.Plain);
-        plain.SetText(Encoding.UTF8, "您好，这是一封中文邮件。");
-        plain.ContentTransferEncoding = ContentEncoding.QuotedPrintable;
-        var alt = new MultipartAlternative { plain, html };
-        var attachment = new MimePart("application", "zip")
-        {
-            Content = new MimeContent(new MemoryStream(Enumerable.Range(0, 3_000_000).Select(i => (byte)(i * 7)).ToArray())),
-            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment) { FileName = "big.zip" },
-            ContentTransferEncoding = ContentEncoding.Base64,
-        };
-        var msg = new MimeMessage { Subject = "=?big?=", Date = DateTimeOffset.UnixEpoch, Body = new Multipart("mixed") { alt, attachment } };
-        msg.From.Add(new MailboxAddress("张三", "zhang@example.test"));
-        _server.Append("INBOX", msg);
-
-        await using (var s = await SessionAsync()) await _db.Engine().SyncAsync(s, "acc", "INBOX");
-        Assert.Empty(_server.SectionsSent); // 同步不下载正文 / 附件
-        var row = Assert.Single(await _db.MailboxAsync("acc", "INBOX"));
-        Assert.Equal("张三", row.SenderName);
-        _server.ResetCounters();
-
-        var loader = new OnDemandBodyLoader(_db.Emails, _db.Cache, async (_, _) => await SessionAsync());
-        var r = await loader.EnsureBodyAvailableAsync(new BodyRequest(row.Id, row.AccountId, row.Mailbox, row.ImapUid, row.BodyLocalPath));
-
-        Assert.True(r.Success, r.Error);
-        var cached = await File.ReadAllTextAsync(r.BodyLocalPath);
-        Assert.Contains("这是一封<b>中文</b>邮件", cached);
-        Assert.Equal("您好，这是一封 中文 邮件。", r.Snippet);
-        _out.WriteLine("sections: " + string.Join(", ", _server.SectionsSent.Select(x => $"{x.Section}={x.Bytes}")));
-        Assert.All(_server.SectionsSent, x => Assert.StartsWith("1.2", x.Section)); // 只有 html 部分（及其 MIME 头）
-        Assert.True(_server.SectionsSent.Sum(x => x.Bytes) < 10_000);
-        Assert.True(_server.BytesSent < 20_000, $"bytes sent {_server.BytesSent}");  // 3 MB 附件没有被传输
-        Assert.DoesNotContain(_server.Commands, c => c.Contains("BODY.PEEK[]") || c.Contains("BODY[]"));
-
-        // 重复打开：不再发起任何请求
-        _server.ResetCounters();
-        var again = await loader.EnsureBodyAvailableAsync(new BodyRequest(row.Id, row.AccountId, row.Mailbox, row.ImapUid, r.BodyLocalPath));
-        Assert.True(again.FromCache);
-        Assert.Empty(_server.Commands);
-    }
-
-    [Fact]
-    public async Task Body_PlainOnly_GbkQuotedPrintable()
-    {
-        _server.AddMailbox("INBOX");
-        var plain = new TextPart(TextFormat.Plain);
-        plain.SetText(Encoding.GetEncoding("gbk"), "纯文本：繁體與简体混合，€ 符号");
-        plain.ContentTransferEncoding = ContentEncoding.QuotedPrintable;
-        var m = new MimeMessage { Subject = "plain", Date = DateTimeOffset.UnixEpoch, Body = plain };
-        m.From.Add(new MailboxAddress("a", "a@example.test"));
-        _server.Append("INBOX", m);
-        await using var s = await SessionAsync();
-        var body = await s.FetchBodyAsync("INBOX", 1, default);
-        Assert.Equal(FetchedBodyKind.PlainText, body.Kind);
-        Assert.Equal("纯文本：繁體與简体混合，€ 符号", body.Content);
-    }
-
-    [Fact]
-    public async Task Body_HtmlMislabeledLatin1_ActuallyGbk_Decoded()
-    {
-        _server.AddMailbox("INBOX");
-        var gbkBytes = Encoding.GetEncoding("gb18030").GetBytes("<html><body><p>中国工商银行 电子对账单</p></body></html>");
-        var part = new MimePart("text", "html") { Content = new MimeContent(new MemoryStream(gbkBytes)), ContentTransferEncoding = ContentEncoding.Base64 };
-        part.ContentType.Charset = "iso-8859-1";
-        var m = new MimeMessage { Subject = "bank", Date = DateTimeOffset.UnixEpoch, Body = part };
-        m.From.Add(new MailboxAddress("bank", "bank@example.test"));
-        _server.Append("INBOX", m);
-        await using var s = await SessionAsync();
-        var body = await s.FetchBodyAsync("INBOX", 1, default);
-        Assert.Equal(FetchedBodyKind.Html, body.Kind);
-        Assert.Contains("中国工商银行 电子对账单", body.Content);
-        Assert.Equal("gb18030", body.Charset);
-    }
-
-    [Fact]
-    public async Task Body_AttachmentOnly_ExplicitNotice_NoDownload()
-    {
-        _server.AddMailbox("INBOX");
-        var pdf = new MimePart("application", "pdf")
-        {
-            Content = new MimeContent(new MemoryStream(new byte[500_000])),
-            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment) { FileName = "invoice.pdf" },
-            ContentTransferEncoding = ContentEncoding.Base64,
-        };
-        var m = new MimeMessage { Subject = "only attachment", Date = DateTimeOffset.UnixEpoch, Body = new Multipart("mixed") { pdf } };
-        m.From.Add(new MailboxAddress("a", "a@example.test"));
-        _server.Append("INBOX", m);
-        await using var s = await SessionAsync();
-        var body = await s.FetchBodyAsync("INBOX", 1, default);
-        Assert.Equal(FetchedBodyKind.NoTextBody, body.Kind);
-        Assert.Contains("invoice.pdf", body.Content);
-        Assert.Contains("不会自动下载", body.Content);
-        Assert.Empty(_server.SectionsSent);
-    }
-
-    [Fact]
-    public async Task Body_MissingUid_NotFound()
-    {
-        _server.AddMailbox("INBOX");
-        await using var s = await SessionAsync();
-        await Assert.ThrowsAsync<RemoteMessageNotFoundException>(() => s.FetchBodyAsync("INBOX", 42, default));
-    }
-
     // ---------------------------------------------------------------- 旧同步 vs 新同步：可复现的请求与字节计数
 
     /// <summary>
@@ -312,7 +202,6 @@ public class MailKitSessionTests : IAsyncLifetime
     public async Task RequestCount_LegacyVsIncremental_Measured()
     {
         _server.AddMailbox("INBOX");
-        // 500 封：每 5 封带一个 200 KB 附件
         for (var i = 0; i < 500; i++) _server.Append("INBOX", Simple(i, attachmentBytes: i % 5 == 0 ? 200_000 : 0));
 
         async Task<(int Commands, long Bytes)> Measure(Func<Task> run)
@@ -331,23 +220,15 @@ public class MailKitSessionTests : IAsyncLifetime
         var legacy3 = await Measure(async () => { using var c = await ConnectAsync(); await LegacyRefreshAsync(c); });
         var new3 = await Measure(async () => { await using var s = await SessionAsync(); await _db.Engine().SyncAsync(s, "acc", "INBOX"); });
 
-        var row = (await _db.MailboxAsync("acc", "INBOX")).First();
-        var open = await Measure(async () =>
-        {
-            var loader = new OnDemandBodyLoader(_db.Emails, _db.Cache, async (_, _) => await SessionAsync());
-            var r = await loader.EnsureBodyAvailableAsync(new BodyRequest(row.Id, row.AccountId, row.Mailbox, row.ImapUid, row.BodyLocalPath));
-            Assert.True(r.Success);
-        });
-
         var report = $@"
 场景（500 封，每 5 封带 200 KB 附件；每次刷新新建连接，统计 LOGIN/LIST/CAPABILITY 以外的 IMAP 命令和服务器发送字节）
 旧同步 首次刷新        : {legacy1.Commands} 条命令, {legacy1.Bytes:N0} 字节（只覆盖最近 50 封）
 旧同步 无变化再刷新    : {legacy2.Commands} 条命令, {legacy2.Bytes:N0} 字节
 旧同步 新增 10 封后刷新: {legacy3.Commands} 条命令, {legacy3.Bytes:N0} 字节
-新同步 首次（全部 500 封元数据）: {new1.Commands} 条命令, {new1.Bytes:N0} 字节
-新同步 无变化再刷新    : {new2.Commands} 条命令, {new2.Bytes:N0} 字节
-新同步 新增 10 封后刷新: {new3.Commands} 条命令, {new3.Bytes:N0} 字节
-新同步 打开 1 封带附件邮件（按需正文）: {open.Commands} 条命令, {open.Bytes:N0} 字节";
+新邮件头同步 首次（全部 500 封元数据）: {new1.Commands} 条命令, {new1.Bytes:N0} 字节
+新邮件头同步 无变化再刷新    : {new2.Commands} 条命令, {new2.Bytes:N0} 字节
+新邮件头同步 新增 10 封后刷新: {new3.Commands} 条命令, {new3.Bytes:N0} 字节
+说明：新设计随后还会执行后台完整下载；该任务有意传输完整邮件和附件，见 full-download-metrics.txt。";
         _out.WriteLine(report);
         await File.WriteAllTextAsync(Path.Combine(AppContext.BaseDirectory, "sync-request-comparison.txt"), report);
 
@@ -356,6 +237,41 @@ public class MailKitSessionTests : IAsyncLifetime
         Assert.True(new2.Bytes * 100 < legacy2.Bytes);
         Assert.True(new3.Commands <= 4);
         Assert.True(new1.Bytes < legacy1.Bytes);
-        Assert.True(open.Bytes < 5_000);
+    }
+
+    [Fact]
+    public async Task FullDownload_RequestCount_AndResume_Measured()
+    {
+        _server.AddMailbox("INBOX");
+        for (var i = 0; i < 20; i++) _server.Append("INBOX", Simple(i, attachmentBytes: i % 4 == 0 ? 20_000 : 0));
+        await using (var s = await SessionAsync()) await _db.Engine().SyncAsync(s, "acc", "INBOX");
+
+        var downloader = new RawMessageDownloader(_db.Emails, _db.RawStore, async (_, _) => await SessionAsync());
+        var downloads = new FullDownloadService(_db.Emails, _db.RawStore, downloader, async (_, _) => await SessionAsync(), _db.Time);
+
+        _server.ResetCounters();
+        var first = await downloads.RunOnceAsync("acc", RawDownloadPolicy.Default);
+        var firstCommands = _server.MailCommandCount;
+        var firstBytes = Interlocked.Read(ref _server.BytesSent);
+        var emlBytes = Directory.GetFiles(_db.RawStore.Root, "*.eml", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+
+        _server.ResetCounters();
+        var second = await downloads.RunOnceAsync("acc", RawDownloadPolicy.Default);
+        var secondCommands = _server.MailCommandCount;
+        var secondBytes = Interlocked.Read(ref _server.BytesSent);
+
+        var report = $@"
+完整下载实测（20 封，其中 5 封各带 20 KB 附件；统计 LOGIN/LIST/CAPABILITY 以外的 IMAP 命令和服务器发送字节）
+首次完整下载: {firstCommands} 条命令, {firstBytes:N0} 字节；本地 .eml 共 {emlBytes:N0} 字节
+完成后再次运行: {secondCommands} 条命令, {secondBytes:N0} 字节（应为 0：已存在的 .eml 不重复下载）
+完成/总数/失败/跳过: {first.Completed}/{first.Total}/{first.Failed}/{first.Skipped}；再次完成计数 {second.Completed}/{second.Total}";
+        _out.WriteLine(report);
+        await File.WriteAllTextAsync(Path.Combine(AppContext.BaseDirectory, "full-download-metrics.txt"), report, new UTF8Encoding(false));
+
+        Assert.Equal(20, first.Completed);
+        Assert.Equal(0, first.Failed);
+        Assert.True(firstBytes >= emlBytes);
+        Assert.Equal(0, secondCommands);
+        Assert.Equal(0, secondBytes);
     }
 }

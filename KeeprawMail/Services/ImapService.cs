@@ -18,7 +18,7 @@ namespace KeeprawMail.Services
 {
     /// <summary>
     /// IMAP 服务
-    /// 负责与邮件服务器通信，拉取邮件头和正文
+    /// 负责与邮件服务器通信，同步邮件头并下载完整原始邮件
     /// </summary>
     public class ImapService : IDisposable
     {
@@ -131,7 +131,7 @@ namespace KeeprawMail.Services
 
         /// <summary>
         /// 为同步建立连接：连接 + TLS + 认证（统一代理与 TokenManager）→ 列举需要同步的文件夹 → 创建 UID 增量同步会话。
-        /// 返回的会话释放时一并断开本连接。旧的 SyncHeadersAsync（按序号取最近 50 封）与 GetBodyAsync（整封下载）已移除。
+        /// 返回的会话释放时一并断开本连接。旧的 SyncHeadersAsync（按序号取最近 50 封）与按需正文下载已移除。
         /// </summary>
         public static async Task<AccountSyncConnection> ConnectForSyncAsync(AccountProfile account, CancellationToken cancellationToken = default)
         {
@@ -162,8 +162,8 @@ namespace KeeprawMail.Services
         }
 
         /// <summary>
-        /// 为按需读取正文建立会话：使用邮件所属账号自己的代理配置与 TokenManager（与同步完全相同的连接路径），
-        /// 缓存缺失时也不会绕过代理直连。返回的会话释放时一并断开连接。
+        /// 为完整下载 / 打开尚未落地的邮件建立会话：使用邮件所属账号自己的代理配置与 TokenManager（与同步完全相同的连接路径），
+        /// 需要联网时也不会绕过代理直连。返回的会话释放时一并断开连接。
         /// </summary>
         public static async Task<IImapMailSession> OpenSessionAsync(AccountProfile account, CancellationToken cancellationToken = default)
         {

@@ -1,5 +1,6 @@
 using System.Text;
 using KeeprawMail.Core.Imap;
+using KeeprawMail.Core.Reading;
 using KeeprawMail.Core.Tests.Fakes;
 using MailKit.Net.Imap;
 using MailKit.Security;
@@ -86,7 +87,7 @@ public class BodyDecodingTests
 
     // ---------------------------------------------------------------- MIME 选择（经真实 MailKit BODYSTRUCTURE）
 
-    private static async Task<FetchedBody> FetchAsync(MimeEntity body)
+    private static async Task<LocalMailContent> FetchAsync(MimeEntity body)
     {
         await using var server = new ScriptedImapServer();
         server.AddMailbox("INBOX");
@@ -97,9 +98,12 @@ public class BodyDecodingTests
         await client.ConnectAsync("127.0.0.1", server.Port, SecureSocketOptions.None);
         await client.AuthenticateAsync("u", "p");
         await using var session = await MailKitImapSession.CreateAsync(client);
-        var r = await session.FetchBodyAsync("INBOX", 1, default);
-        Assert.DoesNotContain(server.SectionsSent, s => s.Section is "2" or "3" or "1.3"); // 附件部分从未请求
-        return r;
+        using var input = new MemoryStream();
+        await session.FetchRawMessageAsync("INBOX", 1, input, default);
+        input.Position = 0;
+        var raw = await MimeMessage.LoadAsync(input);
+        Assert.All(server.SectionsSent, s => Assert.Equal("", s.Section)); // 只请求整封 BODY.PEEK[]
+        return LocalMailReader.Extract(raw);
     }
 
     [Fact]
@@ -109,8 +113,9 @@ public class BodyDecodingTests
         var img = new MimePart("image", "png") { Content = new MimeContent(new MemoryStream(new byte[200_000])), ContentId = "logo", ContentTransferEncoding = ContentEncoding.Base64 };
         var related = new MultipartRelated { html, img };
         var r = await FetchAsync(new Multipart("mixed") { related, new TextPart(TextFormat.Plain) { Text = "trailer" } });
-        Assert.Equal(FetchedBodyKind.Html, r.Kind);
-        Assert.Contains("related html", r.Content);
+        Assert.True(r.IsHtml);
+        Assert.Contains("related html", r.Body);
+        Assert.Contains(r.Attachments, a => a.ContentType == "image/png");
     }
 
     [Fact]
@@ -123,7 +128,8 @@ public class BodyDecodingTests
             ContentDisposition = new ContentDisposition(ContentDisposition.Attachment) { FileName = "page.html" },
         };
         var r = await FetchAsync(new Multipart("mixed") { body, attachedHtml });
-        Assert.Equal(FetchedBodyKind.PlainText, r.Kind);
-        Assert.Equal("the real body", r.Content.Trim());
+        Assert.False(r.IsHtml);
+        Assert.Equal("the real body", r.Body.Trim());
+        Assert.Contains(r.Attachments, a => a.FileName == "page.html");
     }
 }

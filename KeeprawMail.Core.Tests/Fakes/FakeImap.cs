@@ -14,10 +14,22 @@ public sealed class FakeMessage
     public bool Seen { get; set; }
     public bool Flagged { get; set; }
     public ulong ModSeq { get; set; } = 1;
-    public FetchedBodyKind BodyKind { get; set; } = FetchedBodyKind.Html;
     public string Body { get; set; } = "";
-    /// <summary>附件大小（字节）；假会话的 FetchBody 只返回正文，附件大小只用于证明从未被下载。</summary>
-    public long AttachmentBytes { get; set; }
+    /// <summary>完整 RFC 822 原文；为空时由 Body / 元数据生成一封简单邮件。</summary>
+    public string? Raw { get; set; }
+
+    public byte[] RawBytes()
+    {
+        if (Raw != null)
+            return System.Text.Encoding.UTF8.GetBytes(Raw.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        var raw = "From: " + SenderName + " <" + SenderAddress + ">\r\n"
+            + "To: test@example.test\r\n"
+            + "Subject: " + Subject + "\r\n"
+            + "Date: " + Date.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "\r\n"
+            + "Content-Type: text/html; charset=utf-8\r\n\r\n"
+            + Body;
+        return System.Text.Encoding.UTF8.GetBytes(raw);
+    }
 }
 
 /// <summary>假 IMAP 文件夹。</summary>
@@ -119,6 +131,7 @@ public sealed class FakeImapSession : IImapMailSession
 
     public FakeImapSession(FakeImapServer server) => _server = server;
 
+    public bool IsConnected => true;
     public bool SupportsCondStore => _server.CondStore || _server.QResync;
     public bool SupportsQResync => _server.QResync;
     public bool Disposed { get; private set; }
@@ -165,7 +178,7 @@ public sealed class FakeImapSession : IImapMailSession
         lock (mb)
         {
             IReadOnlyList<RemoteMessage> r = uids.Where(mb.Messages.ContainsKey).Select(u => mb.Messages[u])
-                .Select(m => new RemoteMessage(m.Uid, m.Subject, m.SenderName, m.SenderAddress, m.Date, m.Seen, m.Flagged)).ToList();
+                .Select(m => new RemoteMessage(m.Uid, m.Subject, m.SenderName, m.SenderAddress, m.Date, m.Seen, m.Flagged) { Size = m.RawBytes().LongLength }).ToList();
             Interlocked.Add(ref _server.MetadataMessages, r.Count);
             return Task.FromResult(r);
         }
@@ -189,39 +202,15 @@ public sealed class FakeImapSession : IImapMailSession
         }
     }
 
-    public async Task<FetchedBody> FetchBodyAsync(string mailboxName, uint uid, CancellationToken ct)
+    public async Task FetchRawMessageAsync(string mailboxName, uint uid, Stream output, CancellationToken ct)
     {
         Interlocked.Increment(ref _server.BodyFetches);
-        if (_server.BodyGate is { } gate) await gate.Task.WaitAsync(ct);
         if (_server.BodyFailure is { } fail) throw fail();
         if (!_server.Mailboxes.TryGetValue(mailboxName, out var mb)) throw new IOException("no mailbox");
         FakeMessage? m;
         lock (mb) mb.Messages.TryGetValue(uid, out m);
         if (m == null) throw new RemoteMessageNotFoundException("服务器上已找不到这封邮件");
-        return new FetchedBody(m.BodyKind, m.Body, "utf-8", m.Body.Length);
-    }
-
-    public Task<MailboxPreviewBatch> FetchPreviewsAsync(string mailboxName, IReadOnlyList<uint> uids, CancellationToken ct)
-    {
-        Interlocked.Increment(ref _server.PreviewFetches);
-        lock (_server.PreviewRequests) _server.PreviewRequests.Add((mailboxName, uids.ToList()));
-        if (_server.PreviewFailure is { } fail) throw fail();
-        if (!_server.Mailboxes.TryGetValue(mailboxName, out var mb)) throw new IOException("no mailbox");
-        var items = new List<FetchedPreview>();
-        lock (mb)
-        {
-            foreach (var uid in uids.Distinct())
-            {
-                Interlocked.Increment(ref _server.PreviewMessages);
-                if (!mb.Messages.TryGetValue(uid, out var m)) { items.Add(new FetchedPreview(uid, PreviewFetchOutcome.Missing, "", 0, 0)); continue; }
-                if (m.BodyKind == FetchedBodyKind.NoTextBody) { items.Add(new FetchedPreview(uid, PreviewFetchOutcome.NoText, "", 0, 0)); continue; }
-                var snippet = SnippetBuilder.FromBody(m.Body, m.BodyKind == FetchedBodyKind.Html);
-                items.Add(PreviewTextExtractor.IsMeaningful(snippet)
-                    ? new FetchedPreview(uid, PreviewFetchOutcome.Ready, snippet, 1, Math.Min(m.Body.Length, PreviewFetchLimits.InitialBytes))
-                    : new FetchedPreview(uid, PreviewFetchOutcome.NoText, "", 1, Math.Min(m.Body.Length, PreviewFetchLimits.InitialBytes)));
-            }
-            return Task.FromResult(new MailboxPreviewBatch(mb.Name, mb.UidValidity, items));
-        }
+        await output.WriteAsync(m.RawBytes(), ct).ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync()

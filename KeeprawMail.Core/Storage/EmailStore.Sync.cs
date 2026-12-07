@@ -47,7 +47,7 @@ public sealed partial class EmailStore
 
                     using var u = c.CreateCommand();
                     u.Transaction = tx;
-                    u.CommandText = "UPDATE Emails SET BodyLocalPath = '', Snippet = '', PreviewState = 0, PreviewAttempts = 0, PreviewNextRetryAt = NULL, PreviewDiag = NULL WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U";
+                    u.CommandText = "UPDATE Emails SET BodyLocalPath = '', Snippet = '', BodyState = 0, BodyError = NULL, PreviewState = 0, PreviewAttempts = 0, PreviewNextRetryAt = NULL, PreviewDiag = NULL WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U";
                     u.Parameters.AddWithValue("$A", accountId);
                     u.Parameters.AddWithValue("$M", mailboxName);
                     u.Parameters.AddWithValue("$U", (long)uid);
@@ -59,14 +59,16 @@ public sealed partial class EmailStore
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
-                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState)
-                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0)
+                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState)
+                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0, $Size, 0)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
-                        Date = excluded.Date, IsRead = excluded.IsRead, IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid
+                        Date = excluded.Date, IsRead = excluded.IsRead, IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid,
+                        BodySize = CASE WHEN BodyState = 1 THEN BodySize ELSE excluded.BodySize END
                     WHERE Subject IS NOT excluded.Subject OR SenderName IS NOT excluded.SenderName
                        OR SenderAddress IS NOT excluded.SenderAddress OR Date IS NOT excluded.Date
-                       OR IsRead IS NOT excluded.IsRead OR IsStarred IS NOT excluded.IsStarred OR ImapUid IS NOT excluded.ImapUid";
+                       OR IsRead IS NOT excluded.IsRead OR IsStarred IS NOT excluded.IsStarred OR ImapUid IS NOT excluded.ImapUid
+                       OR (BodyState <> 1 AND BodySize IS NOT excluded.BodySize)";
                 var pId = cmd.Parameters.Add("$Id", SqliteType.Text);
                 var pSubject = cmd.Parameters.Add("$Subject", SqliteType.Text);
                 var pName = cmd.Parameters.Add("$SenderName", SqliteType.Text);
@@ -75,6 +77,7 @@ public sealed partial class EmailStore
                 var pRead = cmd.Parameters.Add("$IsRead", SqliteType.Integer);
                 var pStar = cmd.Parameters.Add("$IsStarred", SqliteType.Integer);
                 var pUid = cmd.Parameters.Add("$Uid", SqliteType.Integer);
+                var pSize = cmd.Parameters.Add("$Size", SqliteType.Integer);
                 cmd.Parameters.AddWithValue("$Mailbox", mailboxName);
                 cmd.Parameters.AddWithValue("$AccountId", accountId);
                 foreach (var m in messages)
@@ -87,6 +90,7 @@ public sealed partial class EmailStore
                     pRead.Value = m.IsSeen ? 1 : 0;
                     pStar.Value = m.IsFlagged ? 1 : 0;
                     pUid.Value = (long)m.Uid;
+                    pSize.Value = m.Size;
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -248,7 +252,7 @@ public sealed partial class EmailStore
         if (uids.Count == 0) return (0, paths);
         using var q = c.CreateCommand();
         q.Transaction = tx;
-        q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U";
+        q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(BodyLocalPath, '') <> ''";
         q.Parameters.AddWithValue("$A", accountId);
         q.Parameters.AddWithValue("$M", mailboxName);
         var qU = q.Parameters.Add("$U", SqliteType.Integer);
@@ -366,17 +370,16 @@ public sealed partial class EmailStore
     }
 
     /// <summary>
-    /// 正文按需下载完成后只更新 BodyLocalPath、Snippet 与预览状态（FTS5 由更新触发器同步），
+    /// 完整 .eml 下载完成后只更新本地正文索引字段（路径、大小、状态、摘要），
     /// 不触碰同步期间写入的已读、星标、主题等元数据。返回是否找到该邮件（同步期间可能已被删除）。
-    /// 完整正文生成的摘要比有界预览更完整，因此覆盖预览摘要并把状态设为 Ready；完整正文没有文本且也没有预览摘要时为 NoText。
     /// </summary>
-    public async Task<bool> UpdateBodyAsync(string emailId, string bodyLocalPath, string snippet, CancellationToken ct = default)
+    public async Task<bool> UpdateRawMessageAsync(string emailId, string path, long size, string snippet, CancellationToken ct = default)
     {
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        // 完整正文没有生成摘要时保留已有的预览摘要（不用空字符串覆盖有效摘要）
         cmd.CommandText = @"UPDATE Emails SET BodyLocalPath = $P,
+            BodySize = $Size, BodyState = 1, BodyError = NULL,
             Snippet = CASE WHEN $S <> '' THEN $S ELSE IFNULL(Snippet, '') END,
             PreviewState = CASE WHEN $S <> '' OR IFNULL(Snippet, '') <> '' THEN 1 ELSE 2 END,
             PreviewDiag = CASE WHEN $S <> '' OR IFNULL(Snippet, '') <> '' THEN NULL ELSE 'r=body_empty' END,
@@ -384,10 +387,35 @@ public sealed partial class EmailStore
             PreviewAttempts = 0, PreviewNextRetryAt = NULL
             WHERE Id = $Id";
         cmd.Parameters.AddWithValue("$Id", emailId);
-        cmd.Parameters.AddWithValue("$P", bodyLocalPath ?? "");
+        cmd.Parameters.AddWithValue("$P", path ?? "");
+        cmd.Parameters.AddWithValue("$Size", size);
         cmd.Parameters.AddWithValue("$S", snippet ?? "");
         cmd.Parameters.AddWithValue("$Algo", PreviewAlgorithm.Current);
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+    }
+
+    /// <summary>记录完整下载失败或按策略跳过，只改下载索引字段。</summary>
+    public async Task<bool> UpdateDownloadStateAsync(string emailId, MailDownloadState state, string? error, CancellationToken ct = default)
+    {
+        using var c = new SqliteConnection(Cs);
+        await c.OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE Emails SET BodyState = $State, BodyError = $Error WHERE Id = $Id";
+        cmd.Parameters.AddWithValue("$Id", emailId);
+        cmd.Parameters.AddWithValue("$State", (long)state);
+        cmd.Parameters.AddWithValue("$Error", string.IsNullOrEmpty(error) ? DBNull.Value : error);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+    }
+
+    /// <summary>某账号全部邮件（完整下载任务在内存中按时间与策略筛选；索引字段随查询一起读出）。</summary>
+    public async Task<List<StoredEmail>> GetDownloadRowsAsync(string accountId, CancellationToken ct = default)
+    {
+        using var c = new SqliteConnection(Cs);
+        await c.OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT {Columns} FROM Emails WHERE AccountId = $A AND ImapUid IS NOT NULL ORDER BY {ListOrderSql}";
+        cmd.Parameters.AddWithValue("$A", accountId);
+        return await ReadAsync(cmd, ct).ConfigureAwait(false);
     }
 
     /// <summary>

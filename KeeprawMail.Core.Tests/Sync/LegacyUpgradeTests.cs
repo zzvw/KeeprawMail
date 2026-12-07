@@ -74,7 +74,7 @@ public class LegacyUpgradeTests : IDisposable
         await _db.Repo.EnsureSchemaAsync(); // 迁移可重复执行
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（PR3 起为 5：v4 预览状态 + v5 预览算法版本 / 诊断）
-        Assert.Equal(5, MailStoreSchema.SchemaVersion);
+        Assert.Equal(6, MailStoreSchema.SchemaVersion);
         Assert.Equal(5, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM Accounts"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState"));
@@ -83,8 +83,9 @@ public class LegacyUpgradeTests : IDisposable
         {
             var row = rows.Single(r => r.Id == $"acc|INBOX|{uid}");
             Assert.Equal(uid, row.ImapUid);
-            Assert.Equal(paths[uid], row.BodyLocalPath);
-            Assert.True(File.Exists(paths[uid]));
+            Assert.Equal("", row.BodyLocalPath); // 旧 .html 缓存不再当作正文：升级后等待重新下载完整 .eml
+            Assert.Equal(MailDownloadState.Pending, row.BodyState);
+            Assert.True(File.Exists(paths[uid]));       // 迁移不删除用户已有文件
         }
         Assert.Null(rows.Single(r => r.Id == "weird-id").ImapUid);
         Assert.Single(await _db.Emails.SearchIdsAsync("legacysnippet3"));
@@ -92,7 +93,7 @@ public class LegacyUpgradeTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyBaseline_KeepsVerifiedCache_DropsStaleAndUnverifiableMappings()
+    public async Task LegacyBaseline_ReDownloadsEverything_LegacyHtmlCacheIsIgnored()
     {
         var paths = await CreateLegacyDatabaseAsync();
         await _db.Repo.EnsureSchemaAsync();
@@ -113,22 +114,23 @@ public class LegacyUpgradeTests : IDisposable
         {
             var r = await _db.Engine().SyncAsync(s, "acc", "INBOX");
             Assert.True(r.BaselinePerformed);
-            Assert.Equal(1, r.BodyCacheInvalidated);
+            Assert.Equal(1, r.BodyCacheInvalidated); // UID 3 在服务器上已是另一封邮件：旧摘要不可信，必须清掉
             Assert.Equal(2, r.RemovedLocal); // UID 4 + 无法解析的旧行
         }
         Assert.Equal(0, server.BodyFetches);
 
         var rows = await _db.MailboxAsync("acc", "INBOX");
         Assert.Equal(new uint?[] { 1, 2, 3, 5 }, rows.Select(r => r.ImapUid));
-        Assert.Equal(paths[1], rows[0].BodyLocalPath);
-        Assert.Equal("legacysnippet1", rows[0].Snippet);
+        Assert.Equal("", rows[0].BodyLocalPath);
+        Assert.Equal("legacysnippet1", rows[0].Snippet); // 旧摘要是从正文提取的纯文本，可保留到完整 .eml 下载完成
         Assert.False(rows[0].IsRead);                      // Flags 以服务器为准
-        Assert.Equal(paths[2], rows[1].BodyLocalPath);
-        Assert.Equal("", rows[2].BodyLocalPath);           // 映射无法确认：不再显示可能属于另一封邮件的正文
+        Assert.Equal("", rows[1].BodyLocalPath);
+        Assert.Equal("legacysnippet2", rows[1].Snippet);
+        Assert.Equal("", rows[2].BodyLocalPath);
         Assert.Equal("", rows[2].Snippet);
         Assert.Equal("something else", rows[2].Subject);
-        Assert.False(File.Exists(paths[3]));
-        Assert.False(File.Exists(paths[4]));
+        Assert.True(File.Exists(paths[3])); // 旧 .html 文件保留在磁盘上但不再被引用；完整下载会写新的 .eml
+        Assert.True(File.Exists(paths[4]));
         Assert.True(File.Exists(paths[1]));
         Assert.Equal(777u, (await _db.States.GetAsync("acc", "INBOX"))!.UidValidity);
         await _db.Emails.IntegrityCheckAsync();

@@ -1,5 +1,4 @@
 using KeeprawMail.Core.Imap;
-using KeeprawMail.Core.Preview;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
 using Microsoft.Data.Sqlite;
@@ -28,8 +27,9 @@ public class UnifiedInboxTests : IAsyncLifetime
         foreach (var mb in mailboxes) await _db.Engine().SyncAsync(s, account, mb);
     }
 
-    private MailPreviewService Previews() =>
-        new(_db.Emails, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()), null, _db.Time);
+    private async Task<List<StoredEmail>> HomeAsync(int limit = EmailStore.DefaultPageSize, int offset = 0) =>
+        (await _db.Emails.GetRecentPageAsync(limit, offset)).Items;
+
 
     // ---------------------------------------------------------------- 1. Gmail 同一邮件在多个文件夹
 
@@ -46,7 +46,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         _server.Mailbox("[Gmail]/All Mail").Add("自测邮件", Self);
         await SyncAsync("gmail", "INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail");
 
-        var home = await _db.Emails.GetRecentAsync();
+        var home = await HomeAsync();
         var shown = Assert.Single(home);
         Assert.Equal("自测邮件", shown.Subject);
         Assert.Equal("INBOX", shown.Mailbox);
@@ -60,16 +60,13 @@ public class UnifiedInboxTests : IAsyncLifetime
         foreach (var mb in new[] { "INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail" })
             Assert.NotNull(await _db.States.GetAsync("gmail", mb)); // 游标 / UIDVALIDITY 不受影响
 
-        // 预览候选与首页一致：只有 INBOX 这一封
-        var candidates = await _db.Emails.GetPreviewCandidatesAsync(null, EmailStore.DefaultPerAccountLimit, _db.Time.GetUtcNow());
-        Assert.Equal(new[] { shown.Id }, candidates.Select(c => c.EmailId));
         await _db.Emails.IntegrityCheckAsync();
     }
 
-    // ---------------------------------------------------------------- 2. 多账号 INBOX，每账号最近 100 封
+    // ---------------------------------------------------------------- 2. 多账号 INBOX：不再限制每账号 100 封，首页按页加载
 
     [Fact]
-    public async Task TwoAccounts_InboxOnly_PerAccount100_NotCrowdedOutByOtherFolders()
+    public async Task TwoAccounts_InboxOnly_PagedWithoutPerAccountCap_NotCrowdedOutByOtherFolders()
     {
         var gInbox = _server.Mailbox("INBOX");
         for (var i = 0; i < 150; i++) gInbox.Add($"g-inbox-{i}", m => m.Date = T0.AddMinutes(i));
@@ -88,19 +85,20 @@ public class UnifiedInboxTests : IAsyncLifetime
             await _db.Engine().SyncAsync(s, "qq", "Deleted Messages");
         }
 
-        var home = await _db.Emails.GetRecentAsync(EmailStore.DefaultPerAccountLimit);
-        Assert.Equal(130, home.Count);
+        var first = await _db.Emails.GetRecentPageAsync(100, 0);
+        var second = await _db.Emails.GetRecentPageAsync(100, 100);
+        Assert.Equal(180, first.Total); // 150 封 gmail + 30 封 qq；Sent / Trash 不进首页
+        Assert.Equal(100, first.Items.Count);
+        Assert.Equal(80, second.Items.Count);
+        var home = first.Items.Concat(second.Items).ToList();
         Assert.All(home, r => Assert.Equal("INBOX", r.Mailbox));
-        var g = home.Where(r => r.AccountId == "gmail").ToList();
-        Assert.Equal(100, g.Count);
-        Assert.Equal(Enumerable.Range(50, 100).Reverse().Select(i => $"g-inbox-{i}"), g.Select(r => r.Subject)); // 最近 100 封 INBOX，最新在前
-        Assert.Equal(30, home.Count(r => r.AccountId == "qq"));                                                  // 小账号不被挤掉
+        Assert.Equal(150, home.Count(r => r.AccountId == "gmail")); // 不再因为“每账号 100 封”丢掉旧 INBOX
+        Assert.Equal(30, home.Count(r => r.AccountId == "qq"));
         Assert.Equal(home.OrderByDescending(r => r.Date.UtcDateTime).Select(r => r.Id), home.Select(r => r.Id)); // 整体按真实时间倒序
 
-        // 限额是“每账号”：限 10 封时两个账号各 10 封
-        var small = await _db.Emails.GetRecentAsync(10);
-        Assert.Equal(10, small.Count(r => r.AccountId == "gmail"));
-        Assert.Equal(10, small.Count(r => r.AccountId == "qq"));
+        var small = await HomeAsync(10);
+        Assert.Equal(10, small.Count);
+        Assert.All(small, r => Assert.Equal("gmail", r.AccountId)); // qq 邮件整体更旧，第一页不应按账号预留名额
 
         // 隐藏文件夹的数据仍在本地
         Assert.Equal(120, (await _db.MailboxAsync("gmail", "[Gmail]/Sent Mail")).Count);
@@ -120,9 +118,9 @@ public class UnifiedInboxTests : IAsyncLifetime
         // 隐藏文件夹的邮件有正文缓存与预览摘要（例如以前打开过）
         var trashId = EmailIdentity.Build("gmail", "[Gmail]/Trash", 1);
         var trashBody = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("gmail", trashId), "<p>in trash</p>");
-        await _db.Emails.UpdateBodyAsync(trashId, trashBody, "in trash snippet");
+        await _db.Emails.UpdateRawMessageAsync(trashId, trashBody, 100, "in trash snippet");
 
-        var home = await _db.Emails.GetRecentAsync();
+        var home = await HomeAsync();
         Assert.Equal(new[] { "inbox-1" }, home.Select(r => r.Subject));
 
         Assert.Equal(1 + hidden.Length, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails"));
@@ -154,7 +152,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         });
         await _db.Emails.SaveAsync(rows);
 
-        var home = (await _db.Emails.GetRecentAsync()).Select(r => r.Mailbox).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        var home = (await HomeAsync()).Select(r => r.Mailbox).OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(new[] { "INBOX", "Inbox", "inbox" }, home);
         Assert.True(EmailStore.IsDefaultListMailbox("Inbox"));
         Assert.False(EmailStore.IsDefaultListMailbox("INBOX/Sub"));
@@ -178,7 +176,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         await SyncAsync("gmail", "INBOX");
         await SyncAsync("gmail", "INBOX"); // 重复同步也不会重复写入同一 UID
 
-        var home = await _db.Emails.GetRecentAsync();
+        var home = await HomeAsync();
         Assert.Equal(3, home.Count);
         Assert.Equal(new uint?[] { 1, 2, 3 }, home.Select(r => r.ImapUid).OrderBy(u => u));
         Assert.Equal(3, home.Select(r => r.Id).Distinct().Count());
@@ -187,37 +185,7 @@ public class UnifiedInboxTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- 6. 列表与预览候选一致；隐藏文件夹不预览
 
-    [Fact]
-    public async Task PreviewCandidates_SameFilterAsList_HiddenFoldersNeverPreviewed()
-    {
-        var inbox = _server.Mailbox("INBOX");
-        for (var i = 0; i < 130; i++) inbox.Add($"in-{i}", m => { m.Date = T0.AddMinutes(i); m.Body = $"<p>inbox body {i}</p>"; });
-        var trash = _server.Mailbox("[Gmail]/Trash");
-        for (var i = 0; i < 40; i++) trash.Add($"tr-{i}", m => { m.Date = T0.AddDays(1).AddMinutes(i); m.Body = $"<p>trash body {i}</p>"; });
-        var sent = _server.Mailbox("[Gmail]/Sent Mail");
-        for (var i = 0; i < 40; i++) sent.Add($"se-{i}", m => { m.Date = T0.AddDays(2).AddMinutes(i); m.Body = $"<p>sent body {i}</p>"; });
-        await SyncAsync("gmail", "INBOX", "[Gmail]/Trash", "[Gmail]/Sent Mail");
 
-        var listIds = (await _db.Emails.GetRecentAsync()).Select(r => r.Id).ToList();
-        var candidateIds = (await _db.Emails.GetPreviewCandidatesAsync("gmail", EmailStore.DefaultPerAccountLimit, _db.Time.GetUtcNow())).Select(c => c.EmailId).ToList();
-        Assert.Equal(100, listIds.Count);
-        Assert.Equal(listIds, candidateIds); // 同一集合、同一顺序（全部 Pending 时）
-
-        _server.ResetCounters();
-        var run = await Previews().RunOnceAsync("gmail");
-        Assert.Equal(100, run.Candidates);
-        Assert.Equal(100, _server.PreviewMessages);
-        Assert.All(_server.PreviewRequests, p => Assert.Equal("INBOX", p.Mailbox));
-        Assert.Equal(0, _server.BodyFetches);
-        Assert.All(await _db.MailboxAsync("gmail", "[Gmail]/Trash"), r => Assert.Equal(PreviewState.Pending, r.PreviewState));
-        Assert.All(await _db.MailboxAsync("gmail", "[Gmail]/Sent Mail"), r => Assert.Equal(PreviewState.Pending, r.PreviewState));
-
-        // 列表全部 Ready 后：没有候选，不建立会话（隐藏文件夹的 Pending 不会触发连接）
-        _server.ResetCounters();
-        var again = await Previews().RunOnceAsync("gmail");
-        Assert.Equal(0, again.Candidates);
-        Assert.Equal(0, _server.SessionsCreated);
-    }
 
     // ---------------------------------------------------------------- 排序：真实时刻，与偏移 / 显示时区无关
 
@@ -230,7 +198,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         var ny = new StoredEmail { Id = EmailIdentity.Build("qq", "INBOX", 2), Subject = "ny 10:15 EDT", Mailbox = "INBOX", AccountId = "qq", ImapUid = 2, Date = new DateTimeOffset(2026, 10, 22, 10, 15, 0, TimeSpan.FromHours(-4)) }; // 14:15Z
         await _db.Emails.SaveAsync(new[] { gmail, qq, ny });
 
-        var home = await _db.Emails.GetRecentAsync();
+        var home = await HomeAsync();
         Assert.Equal(new[] { "ny 10:15 EDT", "gmail 22:00 北京", "qq 21:30 北京" }, home.Select(r => r.Subject));
         // 原始偏移保留（存储与解析不变）
         Assert.Equal(TimeSpan.FromHours(8), home.Single(r => r.AccountId == "qq" && r.ImapUid == 1).Date.Offset);
@@ -243,7 +211,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         Assert.Equal(T0.ToString("o", System.Globalization.CultureInfo.InvariantCulture), (string)(await cmd.ExecuteScalarAsync())!);
 
         // 每账号前 N 封也按真实时刻选择：限 1 封时 qq 选 14:15Z 的那封
-        var top1 = await _db.Emails.GetRecentAsync(1);
+        var top1 = await HomeAsync(1);
         Assert.Equal("ny 10:15 EDT", top1.Single(r => r.AccountId == "qq").Subject);
     }
 
@@ -259,7 +227,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         await SyncAsync("gmail", "INBOX", "[Gmail]/Sent Mail", "[Gmail]/Trash");
         var sentId = EmailIdentity.Build("gmail", "[Gmail]/Sent Mail", 1);
         var sentBody = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("gmail", sentId), "<p>sent</p>");
-        await _db.Emails.UpdateBodyAsync(sentId, sentBody, "sent snippet");
+        await _db.Emails.UpdateRawMessageAsync(sentId, sentBody, 100, "sent snippet");
         var states = new List<MailboxSyncState?>();
         foreach (var mb in new[] { "INBOX", "[Gmail]/Sent Mail", "[Gmail]/Trash" }) states.Add(await _db.States.GetAsync("gmail", mb));
         var credentialKeys = _db.Credentials.Data.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
@@ -289,7 +257,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         var accounts = await _db.Repo.GetAllAsync();
         Assert.Equal("pw", accounts.Single(a => a.Id == "gmail").Password); // 凭据仍可读取
 
-        Assert.Equal(new[] { "in" }, (await _db.Emails.GetRecentAsync()).Select(r => r.Subject));
+        Assert.Equal(new[] { "in" }, (await HomeAsync()).Select(r => r.Subject));
         await _db.Emails.IntegrityCheckAsync();
     }
 }

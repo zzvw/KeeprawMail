@@ -24,7 +24,7 @@ namespace KeeprawMail.ViewModels
         {
             _databaseContext = databaseContext;
             _imapService = new Services.ImapService();
-            // 在 UI 线程上构造：后台预览任务的结果通过它回到 UI 线程更新列表项
+            // 在 UI 线程上构造：后台完整下载的进度通过它回到 UI 线程更新状态栏
             _uiContext = System.Threading.SynchronizationContext.Current;
             Emails = new ObservableCollection<EmailMessage>();
             // 列表增删（含删除命令）后刷新搜索空状态 / “加载更多”的可见性
@@ -81,6 +81,12 @@ namespace KeeprawMail.ViewModels
         [ObservableProperty]
         private string statusMessage = "Ready";
 
+        [ObservableProperty]
+        private string downloadProgressText = string.Empty;
+
+        [ObservableProperty]
+        private bool isDownloadPaused;
+
         /// <summary>
         /// 从数据库重新加载账号与当前列表：默认首页时加载统一收件箱；搜索状态下保留搜索关键词并重新执行本地搜索（不会悄悄跳回收件箱）。
         /// 同步结束、设置页删除 / 修改账号后都调用这里。
@@ -120,7 +126,7 @@ namespace KeeprawMail.ViewModels
         }
 
         /// <summary>
-        /// 加载默认首页（统一收件箱：所有账号的 INBOX，每账号最近 100 封，按真实时间倒序）。
+        /// 加载默认首页（统一收件箱：所有账号的 INBOX 第一页，按真实时间倒序；滚动到底部继续分页）。
         /// 经过 <see cref="_listLoads"/>：若加载期间用户开始了搜索，这次（较旧的）结果被丢弃，不会覆盖搜索结果。
         /// </summary>
         private async Task LoadInboxAsync(bool updateStatus)
@@ -129,19 +135,20 @@ namespace KeeprawMail.ViewModels
             {
                 // 重新读取 Windows 系统时区：用户切换时区后，刷新列表即按新时区显示时间
                 Core.Formatting.MailDateFormatter.RefreshSystemTimeZone();
-                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailsAsync(ct), ct));
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, 0, ct), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
 
-                ReplaceEmails(result.Value!, labelLocation: false);
+                var (items, total) = result.Value;
+                _inboxTotal = total;
+                ReplaceEmails(items, labelLocation: false);
 
-                // 启动后第一次加载列表：为列表中的每个账号安排一次后台预览（不阻塞界面，失败不影响列表）。
-                // 没有 Pending / 到期 Failed 的账号不会建立任何连接；旧算法留下的“有正文缓存的 NoText”在这一轮从本地缓存重算（零网络，只做一次）。
-                if (!_startupPreviewsScheduled)
+                // 启动后第一次加载列表：为每个账号恢复 / 启动后台完整下载（已完成的 .eml 不会重复下载）。
+                if (!_startupDownloadsScheduled)
                 {
-                    _startupPreviewsScheduled = true;
-                    foreach (var accountId in Emails.Select(e => e.AccountId).Distinct().ToList())
-                        SchedulePreviews(accountId);
+                    _startupDownloadsScheduled = true;
+                    foreach (var accountId in Accounts.Select(a => a.Id).Distinct().ToList())
+                        ScheduleFullDownload(accountId);
                 }
 
                 if (updateStatus)
@@ -159,25 +166,15 @@ namespace KeeprawMail.ViewModels
             }
         }
 
-        /// <summary>
-        /// 用新结果替换列表（UI 线程）。读库期间后台预览刚写入的结果补到新列表项上（否则会被读到的旧状态覆盖）。
-        /// </summary>
+        /// <summary>用新结果替换列表（UI 线程）。</summary>
         private void ReplaceEmails(System.Collections.Generic.IReadOnlyList<EmailMessage> items, bool labelLocation)
         {
             Emails.Clear();
             foreach (var email in items)
             {
-                ApplyRecentPreview(email);
                 email.LocationLabel = labelLocation ? LocationLabelFor(email) : string.Empty;
                 Emails.Add(email);
             }
-            _recentPreviewUpdates.Clear();
-        }
-
-        private void ApplyRecentPreview(EmailMessage email)
-        {
-            if (_recentPreviewUpdates.TryGetValue(email.Id, out var update) && email.PreviewState is not Core.Storage.PreviewState.Ready)
-                ApplyPreview(email, update);
         }
 
         /// <summary>“账号邮箱 · 文件夹”；账号已不存在时显示账号 ID。</summary>
@@ -261,10 +258,14 @@ namespace KeeprawMail.ViewModels
                 SyncFinishedWithProblems?.Invoke(this, reports);
         }
 
-        // ---- 增量同步与按需正文（实现见 KeeprawMail.Core：MailboxSyncEngine / AccountSyncService / OnDemandBodyLoader）----
+        // ---- 增量同步、后台完整下载与阅读优先下载（实现见 KeeprawMail.Core.Sync）----
 
         private Core.Sync.AccountSyncService? _syncService;
-        private Core.Reading.OnDemandBodyLoader? _bodyLoader;
+        private Core.Sync.RawMessageDownloader? _rawDownloader;
+        private Core.Sync.FullDownloadService? _downloadService;
+        private bool _startupDownloadsScheduled;
+        private readonly System.Threading.SynchronizationContext? _uiContext;
+        private readonly System.Collections.Generic.Dictionary<string, Core.Sync.FullDownloadProgress> _downloadStates = new();
 
         /// <summary>同一个服务实例在整个应用内按账号串行化同步（不同账号仍并发）。</summary>
         private Core.Sync.AccountSyncService SyncService => _syncService ??= new Core.Sync.AccountSyncService(
@@ -275,14 +276,31 @@ namespace KeeprawMail.ViewModels
                 log: line => DiagnosticLog.Write("sync", line)),
             line => DiagnosticLog.Write("sync", line));
 
-        private Core.Reading.OnDemandBodyLoader BodyLoader => _bodyLoader ??= new Core.Reading.OnDemandBodyLoader(
+        private Core.Sync.RawMessageDownloader RawDownloader => _rawDownloader ??= new Core.Sync.RawMessageDownloader(
             _databaseContext.CreateEmailStore(),
-            Data.AppPaths.BodyCache,
+            Data.AppPaths.RawMessages,
             OpenAccountSessionAsync,
             line => DiagnosticLog.Write("reader", line));
 
+        private Core.Sync.FullDownloadService DownloadService
+        {
+            get
+            {
+                if (_downloadService != null) return _downloadService;
+                var service = new Core.Sync.FullDownloadService(
+                    _databaseContext.CreateEmailStore(),
+                    Data.AppPaths.RawMessages,
+                    RawDownloader,
+                    OpenAccountSessionAsync,
+                    log: line => DiagnosticLog.Write("download", line));
+                service.ProgressChanged += OnFullDownloadProgress;
+                _downloadService = service;
+                return service;
+            }
+        }
+
         /// <summary>
-        /// 按账号建立已认证会话（按需正文与后台预览共用同一连接路径）：
+        /// 按账号建立已认证会话（完整下载与打开邮件共用同一连接路径）：
         /// 按邮件所属账号连接（不是当前选中的账号），走该账号自己的代理与 TokenManager。
         /// </summary>
         private async System.Threading.Tasks.Task<Core.Imap.IImapMailSession> OpenAccountSessionAsync(string accountId, System.Threading.CancellationToken ct)
@@ -292,74 +310,91 @@ namespace KeeprawMail.ViewModels
             return await Services.ImapService.OpenSessionAsync(account, ct);
         }
 
-        // ---- 列表摘要预览（实现见 KeeprawMail.Core.Preview.MailPreviewService；与同步、与打开正文是互相独立的流程）----
-
-        private readonly System.Threading.SynchronizationContext? _uiContext;
-        private Core.Preview.MailPreviewService? _previewService;
-        private bool _startupPreviewsScheduled;
-
-        /// <summary>最近一次列表重载之后收到的预览结果（只在 UI 线程上读写）。</summary>
-        private readonly System.Collections.Generic.Dictionary<string, Core.Storage.AppliedPreview> _recentPreviewUpdates = new();
-
-        private Core.Preview.MailPreviewService PreviewService
+        /// <summary>下载策略修改后重启动该账号的完整下载；已完成的 .eml 仍不会重复下载。</summary>
+        public void RestartFullDownload(string accountId)
         {
-            get
+            DownloadService.Cancel(accountId);
+            _ = Task.Run(async () =>
             {
-                if (_previewService != null) return _previewService;
-                var service = new Core.Preview.MailPreviewService(
-                    _databaseContext.CreateEmailStore(),
-                    OpenAccountSessionAsync,
-                    new Core.Preview.MailPreviewOptions { PerAccountLimit = Core.Storage.EmailStore.DefaultPerAccountLimit },
-                    log: line => DiagnosticLog.Write("preview", line),
-                    bodyCache: Data.AppPaths.BodyCache);
-                service.PreviewsUpdated += OnPreviewsUpdated;
-                _previewService = service;
-                return service;
-            }
+                await DownloadService.WaitForAccountAsync(accountId);
+                ScheduleFullDownload(accountId);
+            });
         }
 
-        /// <summary>为一个账号安排后台预览（同一账号重复请求会合并；不阻塞调用方，任何失败只记日志）。</summary>
-        private void SchedulePreviews(string accountId)
+        /// <summary>为账号启动或恢复后台完整下载；同一账号重复启动会被服务合并。</summary>
+        private void ScheduleFullDownload(string accountId)
         {
             if (string.IsNullOrEmpty(accountId)) return;
-            try
+            _ = Task.Run(async () =>
             {
-                _ = PreviewService.RequestAsync(accountId);
-            }
-            catch (System.Exception ex)
-            {
-                DiagnosticLog.Write("preview", $"schedule failed: {ex.GetType().Name}");
-            }
+                try
+                {
+                    var policy = await _databaseContext.GetDownloadPolicyAsync(accountId);
+                    DownloadService.Start(accountId, policy);
+                }
+                catch (System.Exception ex)
+                {
+                    void Show(object? _) => StatusMessage = $"启动完整下载失败：{ex.Message}";
+                    if (_uiContext != null) _uiContext.Post(Show, null); else Show(null);
+                }
+            });
         }
 
-        /// <summary>后台线程上的预览结果 → UI 线程：立即更新列表项（无需打开邮件）。</summary>
-        private void OnPreviewsUpdated(object? sender, System.Collections.Generic.IReadOnlyList<Core.Storage.AppliedPreview> updates)
+        private void OnFullDownloadProgress(object? sender, Core.Sync.FullDownloadProgress progress)
         {
             void Apply(object? _)
             {
-                foreach (var update in updates)
+                if (progress.Active) _downloadStates[progress.AccountId] = progress;
+                else _downloadStates.Remove(progress.AccountId);
+                var active = _downloadStates.Values.ToList();
+                if (active.Count == 0)
                 {
-                    _recentPreviewUpdates[update.EmailId] = update;
-                    foreach (var email in Emails)
-                    {
-                        if (email.Id == update.EmailId)
-                        {
-                            ApplyPreview(email, update);
-                            break;
-                        }
-                    }
+                    DownloadProgressText = string.Empty;
+                }
+                else
+                {
+                    var done = active.Sum(x => x.Completed);
+                    var total = active.Sum(x => x.Total);
+                    var failed = active.Sum(x => x.Failed);
+                    DownloadProgressText = $"完整下载 {done}/{total}" + (failed > 0 ? $"，失败 {failed} 封" : "") + (active.Any(x => x.Paused) ? "（已暂停）" : "");
+                }
+                IsDownloadPaused = DownloadService.AnyPaused;
+                RaiseDownloadUiChanged();
+                if (!progress.Active)
+                {
+                    if (progress.Failed > 0)
+                        StatusMessage = progress.Message;
+                    _ = LoadLocalEmailsAsync(updateStatus: false);
                 }
             }
             if (_uiContext != null) _uiContext.Post(Apply, null);
             else Apply(null);
         }
 
-        private static void ApplyPreview(EmailMessage email, Core.Storage.AppliedPreview update)
+        public Microsoft.UI.Xaml.Visibility DownloadProgressVisibility =>
+            _downloadStates.Count > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+        private void RaiseDownloadUiChanged() => OnPropertyChanged(nameof(DownloadProgressVisibility));
+
+        [RelayCommand]
+        private void PauseFullDownload()
         {
-            // 已打开过正文（有缓存）且已有摘要的邮件以正文生成的摘要为准；有缓存但没有摘要的（旧算法 NoText）接受本地重算结果
-            if (!string.IsNullOrEmpty(email.BodyLocalPath) && !string.IsNullOrEmpty(email.Snippet)) return;
-            if (update.State == Core.Storage.PreviewState.Ready) email.Snippet = update.Snippet;
-            email.PreviewState = update.State;
+            DownloadService.PauseAll();
+            IsDownloadPaused = true;
+        }
+
+        [RelayCommand]
+        private void ResumeFullDownload()
+        {
+            DownloadService.ResumeAll();
+            IsDownloadPaused = false;
+        }
+
+        [RelayCommand]
+        private void CancelFullDownload()
+        {
+            DownloadService.CancelAll();
+            DownloadProgressText = "正在取消完整下载…";
         }
 
         /// <summary>
@@ -381,45 +416,82 @@ namespace KeeprawMail.ViewModels
                     _ => $"正在同步 {account.Email} / {p.Mailbox}...",
                 };
             });
-            return SyncThenSchedulePreviewsAsync(account, progress);
+            return SyncThenStartDownloadAsync(account, progress);
         }
 
         /// <summary>
-        /// 元数据同步完成后（不等预览）再为该账号安排后台预览：同步的结果与耗时不受预览影响，预览失败也不会把成功的同步变成失败。
-        /// 只要有文件夹同步成功（含部分成功）就安排；新到的邮件按时间倒序优先。
+        /// 元数据同步完成后启动该账号的后台完整下载：同步结果与耗时不等完整下载，下载失败也不会把成功的同步变成失败。
         /// </summary>
-        private async Task<AccountSyncReport> SyncThenSchedulePreviewsAsync(Models.AccountProfile account, System.IProgress<MailboxSyncProgress> progress)
+        private async Task<AccountSyncReport> SyncThenStartDownloadAsync(Models.AccountProfile account, System.IProgress<MailboxSyncProgress> progress)
         {
             var report = await SyncService.SyncAsync(account.Id, account.Email,
                 ct => Services.ImapService.ConnectForSyncAsync(account, ct), progress);
             if (report.Status != AccountSyncStatus.Failed)
-                SchedulePreviews(account.Id);
+                ScheduleFullDownload(account.Id);
             return report;
         }
 
         /// <summary>
-        /// 打开邮件前确保正文可用：缓存可用时直接返回（不联网）；否则按邮件所属账号按需下载正文 MIME 部分（不含附件），
-        /// 写入正文缓存，只更新数据库中的正文路径与摘要，并更新当前列表项。同一封邮件的并发请求只下载一次。
+        /// 打开邮件前确保完整 .eml 已落地：已有本地文件时直接使用（不联网）；否则按邮件所属账号立即优先下载这一封完整原始邮件。
+        /// 同一封邮件与后台完整下载的并发请求只下载一次。
         /// </summary>
-        public async Task<Core.Reading.BodyEnsureResult> EnsureBodyAvailableAsync(EmailMessage email, System.Threading.CancellationToken cancellationToken)
+        public async Task<Core.Sync.RawMessageResult> EnsureBodyAvailableAsync(EmailMessage email, System.Threading.CancellationToken cancellationToken)
         {
-            var result = await BodyLoader.EnsureBodyAvailableAsync(
-                new Core.Reading.BodyRequest(email.Id, email.AccountId, email.Mailbox, email.ImapUid, email.BodyLocalPath),
+            if (email.ImapUid is not uint uid)
+                return Core.Sync.RawMessageResult.Fail("这封邮件没有可下载的 IMAP UID。");
+            var result = await RawDownloader.EnsureAsync(
+                new Core.Sync.RawMessageRequest(email.Id, email.AccountId, email.Mailbox, uid),
                 cancellationToken);
             if (result.Success)
             {
                 email.BodyLocalPath = result.BodyLocalPath;
+                email.BodySize = result.Size;
+                email.BodyState = Core.Storage.MailDownloadState.Complete;
+                email.BodyError = string.Empty;
                 if (!string.IsNullOrEmpty(result.Snippet) && (!result.FromCache || string.IsNullOrEmpty(email.Snippet)))
                     email.Snippet = result.Snippet;
-                // 与数据库一致（UpdateBodyAsync）：有摘要 ⇒ Ready；完整正文也没有文本 ⇒ NoText
                 if (!result.FromCache)
                     email.PreviewState = string.IsNullOrEmpty(email.Snippet) ? Core.Storage.PreviewState.NoText : Core.Storage.PreviewState.Ready;
             }
             else
             {
-                DiagnosticLog.Write("reader", $"[{SyncStageNames.Display(result.FailedStage ?? SyncStage.FetchBody)}] body unavailable: {result.Error}");
+                email.BodyState = Core.Storage.MailDownloadState.Failed;
+                email.BodyError = result.Error ?? "完整下载失败";
+                DiagnosticLog.Write("reader", $"[{SyncStageNames.Display(result.FailedStage ?? SyncStage.FetchBody)}] raw unavailable: {result.Error}");
             }
             return result;
+        }
+
+        /// <summary>首页滚动到底部时加载下一页；不按账号保留名额，按时间全局排序。</summary>
+        public async Task LoadNextInboxPageAsync()
+        {
+            if (_listMode != ListMode.Inbox || _inboxLoadingMore || Emails.Count >= _inboxTotal) return;
+            _inboxLoadingMore = true;
+            try
+            {
+                var offset = Emails.Count;
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct), ct));
+                if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
+                    return;
+                var (items, total) = result.Value;
+                _inboxTotal = total;
+                var existing = new System.Collections.Generic.HashSet<string>(Emails.Select(e => e.Id));
+                foreach (var email in items)
+                {
+                    if (!existing.Add(email.Id)) continue;
+                    email.LocationLabel = string.Empty;
+                    Emails.Add(email);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                StatusMessage = $"加载更多邮件失败：{ex.Message}";
+                DiagnosticLog.Write("inbox", $"load more failed: {ex.GetType().Name}: {ex.Message}");
+            }
+            finally
+            {
+                _inboxLoadingMore = false;
+            }
         }
 
         // ---- 本地邮件搜索（实现见 KeeprawMail.Core.Search.MailSearchQuery / Core.Storage.EmailStore.SearchAsync）----
@@ -431,6 +503,8 @@ namespace KeeprawMail.ViewModels
 
         private readonly Core.Search.LatestOnlyRunner _listLoads = new();
         private ListMode _listMode = ListMode.Inbox;
+        private int _inboxTotal;
+        private bool _inboxLoadingMore;
         private Core.Search.MailSearchQuery? _activeSearch;
         private int _searchTotal;
         private bool _searchRunning;
@@ -564,7 +638,6 @@ namespace KeeprawMail.ViewModels
                 foreach (var email in items)
                 {
                     if (!existing.Add(email.Id)) continue;
-                    ApplyRecentPreview(email);
                     email.LocationLabel = LocationLabelFor(email);
                     Emails.Add(email);
                 }

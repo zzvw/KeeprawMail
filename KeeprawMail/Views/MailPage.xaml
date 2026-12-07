@@ -69,9 +69,9 @@
             <!-- Search Box -->
             <!-- 按 Enter 或点击放大镜提交搜索（QuerySubmitted）；清空（含 × 按钮）恢复统一收件箱。只搜索本机已同步的邮件。 -->
             <AutoSuggestBox x:Name="SearchBox"
-                            Grid.Column="2" 
-                            Width="250" 
-                            PlaceholderText="Search emails (Ctrl+E)" 
+                            Grid.Column="2"
+                            Width="250"
+                            PlaceholderText="Search emails (Ctrl+E)"
                             QueryIcon="Find"
                             ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人和摘要。&#x0a;示例：invoice payment　&quot;flight confirmation&quot;　subject:发票　from:amazon"
                             Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
@@ -136,16 +136,16 @@
                                     <ColumnDefinition Width="*"/>     <!-- Content -->
                                     <ColumnDefinition Width="Auto"/>  <!-- Time -->
                                 </Grid.ColumnDefinitions>
-                                
+
                                 <!-- 未读指示器 -->
-                                <Ellipse Grid.Column="0" 
-                                         Width="8" 
-                                         Height="8" 
+                                <Ellipse Grid.Column="0"
+                                         Width="8"
+                                         Height="8"
                                          Fill="{ThemeResource SystemAccentColor}"
                                          VerticalAlignment="Top"
                                          Margin="0,6,0,0"
                                          Visibility="{x:Bind UnreadIndicatorVisibility, Mode=OneWay}"/>
-                                
+
                                 <!-- 邮件内容 -->
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <Grid>
@@ -153,32 +153,32 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        
+
                                         <!-- 发件人 -->
-                                        <TextBlock Text="{x:Bind SenderName}" 
+                                        <TextBlock Text="{x:Bind SenderName}"
                                                    FontWeight="{x:Bind SubjectFontWeight, Mode=OneWay}"
                                                    FontSize="14"
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxLines="1"/>
-    
+
                                         <!-- 星标按钮 -->
                                         <Button Grid.Column="1"
                                                 Background="Transparent"
                                                 BorderThickness="0"
                                                 Padding="4"
                                                 Click="StarButton_Click">
-                                            <FontIcon Glyph="{x:Bind StarGlyph, Mode=OneWay}" 
-                                                      Foreground="{x:Bind StarForeground, Mode=OneWay}" 
+                                            <FontIcon Glyph="{x:Bind StarGlyph, Mode=OneWay}"
+                                                      Foreground="{x:Bind StarForeground, Mode=OneWay}"
                                                       FontSize="16"/>
                                         </Button>
                                     </Grid>
-                                    
+
                                     <!-- 主题 -->
-                                    <TextBlock Text="{x:Bind Subject}" 
+                                    <TextBlock Text="{x:Bind Subject}"
                                                FontSize="13"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1"/>
-    
+
                                     <!-- 搜索结果：所属账号 · 文件夹（首页统一收件箱不显示） -->
                                     <TextBlock Text="{x:Bind LocationLabel, Mode=OneWay}"
                                                Visibility="{x:Bind LocationVisibility, Mode=OneWay}"
@@ -186,9 +186,9 @@
                                                Foreground="{ThemeResource SystemControlForegroundAccentBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1"/>
-                                    
+
                                     <!-- 摘要：纯文本 TextBlock（不是 WebView2），最多 3 行，超出显示省略号；未就绪时显示预览状态提示 -->
-                                    <TextBlock Text="{x:Bind SnippetDisplay, Mode=OneWay}" 
+                                    <TextBlock Text="{x:Bind SnippetDisplay, Mode=OneWay}"
                                                Opacity="{x:Bind SnippetOpacity, Mode=OneWay}"
                                                FontSize="12"
                                                Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
@@ -197,10 +197,10 @@
                                                TextWrapping="Wrap"
                                                IsTextSelectionEnabled="False"/>
                                 </StackPanel>
-                                
+
                                 <!-- 时间戳 -->
-                                <TextBlock Grid.Column="2" 
-                                           Text="{x:Bind DisplayDate}" 
+                                <TextBlock Grid.Column="2"
+                                           Text="{x:Bind DisplayDate}"
                                            FontSize="11"
                                            Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                                            VerticalAlignment="Top"
@@ -238,12 +238,12 @@
             <Grid Grid.Column="2" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
                 <!-- Placeholder when no tabs open -->
                 <TextBlock x:Name="PlaceholderText"
-                           Text="Select an email to read" 
-                           HorizontalAlignment="Center" 
-                           VerticalAlignment="Center" 
+                           Text="Select an email to read"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
                            Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                            Visibility="Visible"/>
-                
+
                 <!-- TabView for multiple emails -->
                 <TabView x:Name="EmailTabView"
                          Visibility="Collapsed"
@@ -258,14 +258,33 @@
         </Grid>
 
         <!-- Status Bar -->
-        <Border Grid.Row="2" 
-                Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}" 
-                BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" 
-                BorderThickness="0,1,0,0" 
+        <Border Grid.Row="2"
+                Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}"
+                BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}"
+                BorderThickness="0,1,0,0"
                 Padding="12,6">
-            <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" 
-                       FontSize="12" 
-                       Foreground="{ThemeResource SystemControlForegroundBaseHighBrush}"/>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource SystemControlForegroundBaseHighBrush}"/>
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            Visibility="{x:Bind ViewModel.DownloadProgressVisibility, Mode=OneWay}">
+                    <ProgressRing Width="14" Height="14" IsActive="True" VerticalAlignment="Center"/>
+                    <TextBlock Text="{x:Bind ViewModel.DownloadProgressText, Mode=OneWay}"
+                               FontSize="12"
+                               VerticalAlignment="Center"/>
+                    <Button Content="暂停" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.PauseFullDownloadCommand}"/>
+                    <Button Content="继续" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.ResumeFullDownloadCommand}"/>
+                    <Button Content="取消" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.CancelFullDownloadCommand}"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Page>

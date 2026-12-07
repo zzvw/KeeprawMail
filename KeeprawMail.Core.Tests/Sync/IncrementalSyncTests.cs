@@ -254,7 +254,7 @@ public class IncrementalSyncTests : IDisposable
         await SyncAsync("acc", "INBOX");
         var id7 = EmailIdentity.Build("acc", "INBOX", 7);
         var path7 = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("acc", id7), "<p>seven</p>");
-        await _db.Emails.UpdateBodyAsync(id7, path7, "seven");
+        await _db.Emails.UpdateRawMessageAsync(id7, path7, 100, "seven");
         mb.Expunge(7);
 
         // 本测试只验证定期 UID 全量核对这条路径，因此关闭 EXISTS 计数触发的移出检测（该检测见 InboxArchiveReconcileTests）
@@ -317,10 +317,10 @@ public class IncrementalSyncTests : IDisposable
         await SyncAsync("a2", "INBOX");
         var oldId = EmailIdentity.Build("a1", "INBOX", 1);
         var oldPath = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("a1", oldId), "<p>old body</p>");
-        await _db.Emails.UpdateBodyAsync(oldId, oldPath, "old body snippet");
+        await _db.Emails.UpdateRawMessageAsync(oldId, oldPath, 100, "old body snippet");
         var a2Id = EmailIdentity.Build("a2", "INBOX", 1);
         var a2Path = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("a2", a2Id), "<p>a2</p>");
-        await _db.Emails.UpdateBodyAsync(a2Id, a2Path, "a2 snippet");
+        await _db.Emails.UpdateRawMessageAsync(a2Id, a2Path, 100, "a2 snippet");
 
         // 服务器重建 a1 的 INBOX：UID 1 现在是另一封邮件（a2 用的是同一个假服务器，此处单独为 a1 建新服务器）
         var server2 = new FakeImapServer();
@@ -434,7 +434,7 @@ public class IncrementalSyncTests : IDisposable
         await SyncAsync("acc", "INBOX");
         var id = EmailIdentity.Build("acc", "INBOX", 2);
         var path = await _db.Cache.WriteTextAsync(_db.Cache.GetBodyPath("acc", id), "<p>cached</p>");
-        await _db.Emails.UpdateBodyAsync(id, path, "cached snippet text");
+        await _db.Emails.UpdateRawMessageAsync(id, path, 100, "cached snippet text");
 
         mb.Messages[2].Subject = "renamed on server";
         mb.SetFlags(2, seen: true);

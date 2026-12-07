@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Text;
 using KeeprawMail.Core.Imap;
-using KeeprawMail.Core.Preview;
 using KeeprawMail.Core.Reading;
 using KeeprawMail.Core.Search;
+using KeeprawMail.Core.Sync;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
 using KeeprawMail.Core.Tests.Sync;
@@ -188,14 +188,14 @@ public class LocalMailSearchTests : IAsyncLifetime
         var result = (await SearchAsync("identitytarget")).Items.Single(e => e.Id == wanted.Id);
         _server.Mailbox("Sent Messages").Add("identitytarget", m => m.Body = "<p>correctbodytoken</p>");
         var requests = new List<(string Account, string Mailbox)>();
-        var loader = new OnDemandBodyLoader(_db.Emails, _db.Cache, (account, ct) =>
+        var loader = new RawMessageDownloader(_db.Emails, new RawMailStore(_db.Cache), (account, ct) =>
         {
             Assert.Equal("qq", account);
             requests.Add((account, result.Mailbox));
             return Task.FromResult<IImapMailSession>(_server.CreateSession());
         });
-        var opened = await loader.EnsureBodyAvailableAsync(new BodyRequest(result.Id, result.AccountId,
-            result.Mailbox, result.ImapUid, result.BodyLocalPath));
+        var opened = await loader.EnsureAsync(new RawMessageRequest(result.Id, result.AccountId,
+            result.Mailbox, result.ImapUid!.Value));
         Assert.True(opened.Success);
         Assert.Equal(("qq", "Sent Messages"), Assert.Single(requests));
         Assert.Equal(wanted.Id, Assert.Single((await SearchAsync("correctbodytoken")).Items).Id);
@@ -283,15 +283,17 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         // 首页仍只有 INBOX
-        Assert.All(await _db.Emails.GetRecentAsync(), r => Assert.Equal("INBOX", r.Mailbox));
+        Assert.All((await _db.Emails.GetRecentPageAsync(int.MaxValue, 0)).Items, r => Assert.Equal("INBOX", r.Mailbox));
     }
 
     [Fact]
-    public async Task HistoricalMail_BeyondHome100_Found_Paged_NoOverlap()
+    public async Task HistoricalMail_HomePagedBeyond100_Found_NoOverlap()
     {
         var mails = Enumerable.Range(0, 250).Select(i => Mail("gmail", "INBOX", $"newsletter issue {i}", date: T0.AddHours(-i))).ToArray();
         await SaveAsync(mails);
-        Assert.Equal(100, (await _db.Emails.GetRecentAsync()).Count); // 首页规则不变
+        var home = await _db.Emails.GetRecentPageAsync(100, 0);
+        Assert.Equal(250, home.Total);
+        Assert.Equal(100, home.Items.Count); // 首页第一页 100 封，继续滚动分页可加载全部历史邮件
 
         var p1 = await SearchAsync("newsletter");
         Assert.Equal(250, p1.TotalCount);
@@ -364,16 +366,18 @@ public class LocalMailSearchTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task PreviewSnippet_Generated_UpdatesIndex()
+    public async Task FullDownloadSnippet_Generated_UpdatesIndex()
     {
         _server.Mailbox("INBOX").Add("Weekly update", m => { m.Date = T0; m.Body = "<p>项目进度：灰度发布 completed successfully</p>"; });
         await SyncAsync("gmail", "INBOX");
         Assert.Empty(await SubjectsAsync("灰度发布"));
         Assert.Empty(await SubjectsAsync("successfully"));
 
-        var previews = new MailPreviewService(_db.Emails, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()), null, _db.Time);
-        var r = await previews.RunOnceAsync("gmail");
-        Assert.Equal(1, r.Ready);
+        var store = new RawMailStore(_db.Cache);
+        var downloader = new RawMessageDownloader(_db.Emails, store, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()));
+        var downloads = new FullDownloadService(_db.Emails, store, downloader, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()), _db.Time);
+        var r = await downloads.RunOnceAsync("gmail", RawDownloadPolicy.Default);
+        Assert.Equal(1, r.Completed);
 
         Assert.Equal(new[] { "Weekly update" }, await SubjectsAsync("灰度发布"));
         Assert.Equal(new[] { "Weekly update" }, await SubjectsAsync("successfully"));
@@ -381,15 +385,15 @@ public class LocalMailSearchTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OnDemandBody_UpdatesSnippet_SearchResultsChange()
+    public async Task PriorityRawDownload_UpdatesSnippet_SearchResultsChange()
     {
         await SaveAsync(Mail("qq", "INBOX", "合同", snippet: "旧摘要 draftversion", uid: 1));
         _server.Mailbox("INBOX").Add("合同", m => { m.Date = T0; m.Body = "<p>最终版本 finalversion 已签署</p>"; });
         Assert.Single(await SubjectsAsync("draftversion"));
 
-        var loader = new OnDemandBodyLoader(_db.Emails, _db.Cache, (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()));
+        var loader = new RawMessageDownloader(_db.Emails, new RawMailStore(_db.Cache), (_, _) => Task.FromResult<IImapMailSession>(_server.CreateSession()));
         var email = (await _db.Emails.GetForAccountAsync("qq")).Single();
-        var result = await loader.EnsureBodyAvailableAsync(new BodyRequest(email.Id, email.AccountId, email.Mailbox, email.ImapUid, email.BodyLocalPath));
+        var result = await loader.EnsureAsync(new RawMessageRequest(email.Id, email.AccountId, email.Mailbox, email.ImapUid!.Value));
         Assert.True(result.Success);
 
         Assert.Empty(await SubjectsAsync("draftversion"));          // 旧摘要从索引中移除
@@ -484,7 +488,7 @@ public class LocalMailSearchTests : IAsyncLifetime
     {
         _server.Mailbox("INBOX").Add("Keep me", m => { m.Date = T0; m.Seen = true; m.Flagged = true; });
         await SyncAsync("gmail", "INBOX");
-        await _db.Emails.UpdateBodyAsync(EmailIdentity.Build("gmail", "INBOX", 1), _db.Cache.Root + "/x.html", "cached snippet text");
+        await _db.Emails.UpdateRawMessageAsync(EmailIdentity.Build("gmail", "INBOX", 1), _db.Cache.Root + "/x.eml", 100, "cached snippet text");
         var credsBefore = new Dictionary<string, string>(_db.Credentials.Data);
         Assert.NotEmpty(credsBefore);
         var stateBefore = await _db.States.GetAsync("gmail", "INBOX");
@@ -500,7 +504,7 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version"));
-        Assert.Equal(5, MailStoreSchema.SchemaVersion); // 本 PR 不修改结构版本
+        Assert.Equal(6, MailStoreSchema.SchemaVersion); // v6 新增原始 .eml 下载状态
         var after = (await _db.Emails.GetForAccountAsync("gmail")).Single();
         Assert.Equal(before, after);
         Assert.True(after.IsRead);

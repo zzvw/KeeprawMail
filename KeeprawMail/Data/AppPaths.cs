@@ -9,8 +9,11 @@ namespace KeeprawMail.Data
     {
         public static string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeeprawMail");
 
-        /// <summary>正文缓存目录（同步下载的正文）。删除账号时只清理这里面的文件。</summary>
+        /// <summary>原始邮件目录：按账号 / 文件夹保存完整标准 .eml。删除账号时只清理这里面的文件。</summary>
         public static AppFileCache BodyCache { get; } = new(Path.Combine(Root, "Emails"));
+
+        /// <summary><see cref="BodyCache"/> 的原始邮件路径与遍历接口。</summary>
+        public static RawMailStore RawMessages { get; } = new(BodyCache);
 
         /// <summary>阅读器页面缓存目录（打开邮件时生成的 HTML 页面，启动时清空）。</summary>
         public static AppFileCache ReaderCache { get; } = new(Path.Combine(Root, "ReaderCache"));
