@@ -56,8 +56,7 @@ namespace KeeprawMail.Data
         {
             // 获取应用本地数据文件夹路径
             // 对于未打包应用，使用 LocalApplicationData 文件夹
-            var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var appFolder = Path.Combine(localFolder, "KeeprawMail");
+            var appFolder = AppPaths.Root;
             
             // 确保文件夹存在
             if (!Directory.Exists(appFolder))
@@ -69,7 +68,9 @@ namespace KeeprawMail.Data
         /// <summary>
         /// 获取数据库连接字符串
         /// </summary>
-        private string ConnectionString => $"Data Source={_dbPath};Cache=Shared";
+        public string DatabasePath => _dbPath;
+
+        public string ConnectionString => $"Data Source={_dbPath};Cache=Shared";
 
         /// <summary>
         /// 初始化数据库
@@ -303,6 +304,7 @@ namespace KeeprawMail.Data
             BodySize = r.BodySize,
             BodyState = r.BodyState,
             BodyError = r.BodyError,
+            IsLocal = r.IsLocal,
             SearchContext = r.SearchContext,
             SearchHighlights = r.SearchHighlights,
         };

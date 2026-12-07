@@ -28,9 +28,9 @@ public sealed class ProtectedFileCredentialStore : ICredentialStore
         Directory.CreateDirectory(_directory);
     }
 
-    /// <summary>默认位置：%LOCALAPPDATA%\KeeprawMail\credentials。</summary>
+    /// <summary>默认位置：当前数据目录下的 credentials（默认数据目录是 %LOCALAPPDATA%\KeeprawMail）。</summary>
     public static string DefaultDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeeprawMail", "credentials");
+        Storage.DataDirectoryResolver.Resolve(AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)).Root, "credentials");
 
     private string PathFor(string key)
     {

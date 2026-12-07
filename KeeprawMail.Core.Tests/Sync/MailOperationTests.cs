@@ -333,4 +333,68 @@ public class MailOperationTests : IAsyncLifetime
         Assert.All(_server.Mailboxes["INBOX"].Messages, m => Assert.False(m.Flagged));
         Assert.All(await _db.MailboxAsync("acc", "INBOX"), r => Assert.False(r.IsStarred));
     }
+
+    [Fact]
+    public async Task LocalImportedMessage_FlagUpdatesWriteOnlyLocalDatabaseWithoutImapConnection()
+    {
+        var row = await SeedLocalImportAsync();
+        _connections = 0;
+        var target = new MailOperationTarget(row.AccountId, row.Id, row.Mailbox, row.ImapUid!.Value, IsLocal: true);
+
+        var read = await Service().SetReadAsync(new[] { target }, read: true);
+        Assert.True(read.Success, string.Join(" | ", read.Failures.Select(f => f.Error)));
+        Assert.True((await _db.Emails.GetByIdAsync(row.Id))!.IsRead);
+
+        var starred = await Service().SetStarredAsync(new[] { target }, starred: true);
+        Assert.True(starred.Success, string.Join(" | ", starred.Failures.Select(f => f.Error)));
+        Assert.True((await _db.Emails.GetByIdAsync(row.Id))!.IsStarred);
+        Assert.Equal(0, _connections);
+    }
+
+    [Fact]
+    public async Task LocalImportedMessage_DeleteFailsBeforeAnyImapConnectionAndKeepsLocalFile()
+    {
+        var row = await SeedLocalImportAsync();
+        _connections = 0;
+        var target = new MailOperationTarget(row.AccountId, row.Id, row.Mailbox, row.ImapUid!.Value, IsLocal: true);
+
+        var result = await Service().DeleteAsync(new[] { target });
+
+        Assert.Empty(result.SucceededIds);
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("本地导入邮件只在本地", failure.Error);
+        Assert.NotNull(await _db.Emails.GetByIdAsync(row.Id));
+        Assert.True(File.Exists(row.BodyLocalPath));
+        Assert.Equal(0, _connections);
+    }
+
+    [Fact]
+    public async Task LocalImportedMessage_MoveFailsBeforeAnyImapConnectionAndKeepsLocalFile()
+    {
+        var row = await SeedLocalImportAsync();
+        _connections = 0;
+        var target = new MailOperationTarget(row.AccountId, row.Id, row.Mailbox, row.ImapUid!.Value, IsLocal: true);
+
+        var result = await Service().MoveAsync(new[] { target }, "Archive");
+
+        Assert.Empty(result.SucceededIds);
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("本地导入邮件只在本地", failure.Error);
+        Assert.NotNull(await _db.Emails.GetByIdAsync(row.Id));
+        Assert.True(File.Exists(row.BodyLocalPath));
+        Assert.Equal(0, _connections);
+    }
+
+    private async Task<StoredEmail> SeedLocalImportAsync()
+    {
+        var source = Path.Combine(_db.Root, "local-import.eml");
+        await File.WriteAllTextAsync(source,
+            "From: A <a@example.test>\r\nSubject: local import\r\nDate: Fri, 02 Jan 2026 03:04:05 +0000\r\n\r\nlocal body\r\n",
+            System.Text.Encoding.UTF8);
+        var imported = await new LocalMailTransferService(_db.Cs, _db.RawStore).ImportEmlFilesAsync("acc", "INBOX", new[] { source });
+        var row = await _db.Emails.GetByIdAsync(imported.EmailIds[0]);
+        Assert.NotNull(row);
+        Assert.True(row!.IsLocal);
+        return row;
+    }
 }

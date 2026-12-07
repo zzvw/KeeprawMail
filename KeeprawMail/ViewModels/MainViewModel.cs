@@ -774,14 +774,14 @@ namespace KeeprawMail.ViewModels
         public event System.EventHandler<System.Collections.Generic.IReadOnlyList<string>>? MailEntriesRemoved;
 
         public Task DeleteMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected) =>
-            RunMailOperationAsync(selected, "删除", targets => MailOperations.DeleteAsync(targets), removesFromList: true, applySuccess: null);
+            RunMailOperationAsync(selected, "删除", targets => MailOperations.DeleteAsync(targets), removesFromList: true, applySuccess: null, serverOnly: true);
 
         public Task ArchiveMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected) =>
             RunMailOperationAsync(selected, "归档", targets => MailOperations.ArchiveAsync(targets,
-                accountId => Accounts.FirstOrDefault(a => a.Id == accountId)?.Provider == EmailProvider.Gmail), removesFromList: true, applySuccess: null);
+                accountId => Accounts.FirstOrDefault(a => a.Id == accountId)?.Provider == EmailProvider.Gmail), removesFromList: true, applySuccess: null, serverOnly: true);
 
         public Task MoveMessagesAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected, string destinationMailbox) =>
-            RunMailOperationAsync(selected, "移动", targets => MailOperations.MoveAsync(targets, destinationMailbox), removesFromList: true, applySuccess: null);
+            RunMailOperationAsync(selected, "移动", targets => MailOperations.MoveAsync(targets, destinationMailbox), removesFromList: true, applySuccess: null, serverOnly: true);
 
         public Task SetMessagesReadAsync(System.Collections.Generic.IReadOnlyList<EmailMessage> selected, bool read) =>
             RunMailOperationAsync(selected, read ? "标记已读" : "标记未读", targets => MailOperations.SetReadAsync(targets, read), removesFromList: false, email => email.IsRead = read);
@@ -803,7 +803,8 @@ namespace KeeprawMail.ViewModels
             string actionName,
             System.Func<System.Collections.Generic.List<Core.Operations.MailOperationTarget>, Task<Core.Operations.MailOperationResult>> execute,
             bool removesFromList,
-            System.Action<EmailMessage>? applySuccess)
+            System.Action<EmailMessage>? applySuccess,
+            bool serverOnly = false)
         {
             var selection = selected.DistinctBy(e => e.Id).ToList();
             if (selection.Count == 0)
@@ -816,8 +817,10 @@ namespace KeeprawMail.ViewModels
             var failureLines = new System.Collections.Generic.List<string>();
             foreach (var email in selection)
             {
-                if (email.ImapUid is uint uid)
-                    executable.Add((email, Emails.IndexOf(email), new Core.Operations.MailOperationTarget(email.AccountId, email.Id, email.Mailbox, uid)));
+                if (serverOnly && email.IsLocal)
+                    failureLines.Add($"《{email.Subject}》：本地导入邮件只在本地，不能执行服务器删除 / 移动。");
+                else if (email.ImapUid is uint uid)
+                    executable.Add((email, Emails.IndexOf(email), new Core.Operations.MailOperationTarget(email.AccountId, email.Id, email.Mailbox, uid, email.IsLocal)));
                 else
                     failureLines.Add($"《{email.Subject}》：没有 IMAP UID，不能执行服务器操作。");
             }

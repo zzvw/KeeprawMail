@@ -21,10 +21,7 @@ namespace KeeprawMail.Views
         // 每个标签页当前的加载任务（关闭标签页时取消不再需要的正文下载）
         private readonly Dictionary<TabViewItem, System.Threading.CancellationTokenSource> _tabLoads = new();
         private const int MaxTabCount = 10;
-        private static readonly string DraftRootPath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "KeeprawMail",
-            "Drafts");
+        private static readonly string DraftRootPath = System.IO.Path.Combine(Data.AppPaths.Root, "Drafts");
 
         public MailPage()
         {
@@ -570,6 +567,13 @@ namespace KeeprawMail.Views
             }
             foreach (var accountGroup in selected.GroupBy(x => x.AccountId))
             {
+                var groupEmails = accountGroup.ToList();
+                if (groupEmails.All(x => x.IsLocal))
+                {
+                    await ViewModel.MoveMessagesAsync(groupEmails, "");
+                    continue;
+                }
+
                 List<Core.Imap.RemoteMailboxInfo> folders;
                 try
                 {

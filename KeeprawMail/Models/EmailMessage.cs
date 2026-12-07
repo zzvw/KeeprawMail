@@ -137,6 +137,9 @@ namespace KeeprawMail.Models
         /// </summary>
         public uint? ImapUid { get; set; }
 
+        /// <summary>从 .eml / mbox 导入的本地邮件；没有服务器 UID，已读和星标只保存本地。</summary>
+        public bool IsLocal { get; set; }
+
         private bool _isRead;
         /// <summary>
         /// 是否已读 (支持通知)

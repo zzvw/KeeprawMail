@@ -27,6 +27,11 @@ public sealed record StoredEmail
     /// <summary>列表摘要状态（兼容旧结构版本 4 的字段）。摘要由本地完整 .eml 生成。</summary>
     public PreviewState PreviewState { get; init; } = PreviewState.Pending;
 
+    public int PreviewAttempts { get; init; }
+    public string? PreviewNextRetryAt { get; init; }
+    public int PreviewAlgo { get; init; }
+    public string? PreviewDiag { get; init; }
+
     /// <summary>服务器声明的 RFC822.SIZE；完整下载后同一字段保存实际 .eml 字节数。</summary>
     public long BodySize { get; init; }
 
@@ -35,6 +40,9 @@ public sealed record StoredEmail
 
     /// <summary>最近一次完整下载失败的用户可读原因（不含邮件内容）。</summary>
     public string BodyError { get; init; } = "";
+
+    /// <summary>从 .eml / mbox 导入的本地邮件：不参与服务器 UID 核对与删除。</summary>
+    public bool IsLocal { get; init; }
 
     /// <summary>搜索时命中处的上下文（不写入数据库）。</summary>
     public string SearchContext { get; init; } = "";
@@ -110,9 +118,10 @@ public static class MailStoreSchema
     ///  * 6：Emails 增加 BodySize / BodyState / BodyError。升级到 v6 时清空旧的 .html 正文缓存路径引用（文件本身不删除），
     ///       因为那些文件只含提取后的 HTML，不是可重建索引的原始邮件；已有 Snippet 保留，完整 .eml 下载后会重新生成。
     ///  * 7：Emails 增加 Recipients / Cc，新增完整正文搜索文档表、FTS 表与后台索引队列；已有邮件入队重建索引。
+    ///  * 8：Emails 增加 IsLocal，标记从 .eml / mbox 导入、没有服务器 UID 语义的本地邮件，同步核对与删除不会碰这些行。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -138,6 +147,7 @@ public static class MailStoreSchema
             BodyError TEXT,
             Recipients TEXT,
             Cc TEXT,
+            IsLocal INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
@@ -377,6 +387,10 @@ public static class MailStoreSchema
             await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_au", ct).ConfigureAwait(false);
             await ExecAsync(c, tx, "DROP TABLE IF EXISTS Emails_FTS", ct).ConfigureAwait(false);
 
+            // ---- v8：本地导入邮件标记。只新增列，已有服务器同步邮件默认 0，不改变任何既有行。----
+            if (!cols.Contains("IsLocal"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN IsLocal INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -418,7 +432,7 @@ public sealed partial class EmailStore
     /// <summary>与 <see cref="DefaultListFilterSql"/> 相同的规则（C# 侧判断用）。</summary>
     public static bool IsDefaultListMailbox(string? mailbox) => string.Equals(mailbox, "INBOX", StringComparison.OrdinalIgnoreCase);
 
-    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError, Recipients, Cc";
+    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal";
 
     public async Task SaveAsync(IEnumerable<StoredEmail> emails, CancellationToken ct = default)
     {
@@ -429,14 +443,14 @@ public sealed partial class EmailStore
         cmd.Transaction = tx;
         cmd.CommandText = $@"
             INSERT INTO Emails ({Columns})
-            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc)
+            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
             ON CONFLICT(Id) DO UPDATE SET
                 Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                 Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                 IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId, IsStarred = excluded.IsStarred,
                 ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
                 BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError,
-                Recipients = excluded.Recipients, Cc = excluded.Cc";
+                Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal";
         var p = new Dictionary<string, SqliteParameter>();
         foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$Recipients", "$Cc" })
             p[name] = cmd.Parameters.Add(name, SqliteType.Text);
@@ -445,6 +459,7 @@ public sealed partial class EmailStore
         p["$BodySize"] = cmd.Parameters.Add("$BodySize", SqliteType.Integer);
         p["$BodyState"] = cmd.Parameters.Add("$BodyState", SqliteType.Integer);
         p["$BodyError"] = cmd.Parameters.Add("$BodyError", SqliteType.Text);
+        p["$IsLocal"] = cmd.Parameters.Add("$IsLocal", SqliteType.Integer);
 
         foreach (var e in emails)
         {
@@ -469,6 +484,7 @@ public sealed partial class EmailStore
             p["$BodySize"].Value = e.BodySize;
             p["$BodyState"].Value = (long)e.BodyState;
             p["$BodyError"].Value = string.IsNullOrEmpty(e.BodyError) ? DBNull.Value : e.BodyError;
+            p["$IsLocal"].Value = e.IsLocal ? 1 : 0;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -560,6 +576,7 @@ public sealed partial class EmailStore
                 BodyError = r.IsDBNull(15) ? "" : r.GetString(15),
                 Recipients = r.IsDBNull(16) ? "" : r.GetString(16),
                 Cc = r.IsDBNull(17) ? "" : r.GetString(17),
+                IsLocal = !r.IsDBNull(18) && r.GetInt64(18) == 1,
             });
         }
         return list;

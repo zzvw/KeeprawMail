@@ -120,14 +120,14 @@ public sealed partial class EmailStore
                 ins.Transaction = tx;
                 ins.CommandText = $@"
                     INSERT INTO Emails ({Columns})
-                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc)
+                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                         Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                         IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId,
                         IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
                         BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError,
-                        Recipients = excluded.Recipients, Cc = excluded.Cc";
+                        Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal";
                 ins.Parameters.AddWithValue("$Id", move.DestinationId);
                 ins.Parameters.AddWithValue("$Subject", source.Subject ?? "");
                 ins.Parameters.AddWithValue("$SenderName", source.SenderName ?? "");
@@ -146,6 +146,7 @@ public sealed partial class EmailStore
                 ins.Parameters.AddWithValue("$BodyError", string.IsNullOrEmpty(bodyError) ? DBNull.Value : bodyError);
                 ins.Parameters.AddWithValue("$Recipients", source.Recipients ?? "");
                 ins.Parameters.AddWithValue("$Cc", source.Cc ?? "");
+                ins.Parameters.AddWithValue("$IsLocal", source.IsLocal ? 1 : 0);
                 await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
                 // 搜索文档不改变正文内容，只把所属邮件 ID 从源行迁移到目标行；这样移动完成后立刻可搜，

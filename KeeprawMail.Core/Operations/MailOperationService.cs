@@ -4,7 +4,7 @@ using KeeprawMail.Core.Sync;
 
 namespace KeeprawMail.Core.Operations;
 
-public sealed record MailOperationTarget(string AccountId, string EmailId, string Mailbox, uint Uid);
+public sealed record MailOperationTarget(string AccountId, string EmailId, string Mailbox, uint Uid, bool IsLocal = false);
 public sealed record MailOperationMove(string SourceId, string DestinationId, string DestinationMailbox, uint DestinationUid);
 public sealed record MailOperationFailure(MailOperationTarget Target, string Error);
 
@@ -40,28 +40,28 @@ public sealed class MailOperationService
     }
 
     public Task<MailOperationResult> DeleteAsync(IReadOnlyList<MailOperationTarget> targets, CancellationToken ct = default) =>
-        RunAccountBatchesAsync(targets, ct, (session, accountTargets, token) => DeleteAccountAsync(session, accountTargets, token));
+        RunServerOnlyAsync(targets, ct, (session, accountTargets, token) => DeleteAccountAsync(session, accountTargets, token));
 
     public Task<MailOperationResult> ArchiveAsync(IReadOnlyList<MailOperationTarget> targets, bool isGmail, CancellationToken ct = default) =>
         ArchiveAsync(targets, _ => isGmail, ct);
 
     public Task<MailOperationResult> ArchiveAsync(IReadOnlyList<MailOperationTarget> targets, Func<string, bool> isGmail, CancellationToken ct = default) =>
-        RunAccountBatchesAsync(targets, ct, (session, accountTargets, token) => MoveAccountAsync(session, accountTargets, token, folders =>
+        RunServerOnlyAsync(targets, ct, (session, accountTargets, token) => MoveAccountAsync(session, accountTargets, token, folders =>
             Task.FromResult<string?>(FindMailbox(folders, RemoteMailboxRole.Archive)?.Name),
             isGmail(accountTargets[0].AccountId) ? "Gmail 归档失败：服务器没有返回归档文件夹（通常是 [Gmail]/All Mail）。" : "归档失败：服务器没有 Archive 文件夹。请选择“移动到文件夹”。"));
 
     public Task<MailOperationResult> MoveAsync(IReadOnlyList<MailOperationTarget> targets, string destinationMailbox, CancellationToken ct = default) =>
-        RunAccountBatchesAsync(targets, ct, (session, accountTargets, token) => MoveAccountAsync(session, accountTargets, token, folders =>
+        RunServerOnlyAsync(targets, ct, (session, accountTargets, token) => MoveAccountAsync(session, accountTargets, token, folders =>
         {
             if (string.IsNullOrWhiteSpace(destinationMailbox)) return Task.FromResult<string?>(null);
             return Task.FromResult<string?>(destinationMailbox);
         }, "移动失败：目标文件夹不存在。"));
 
     public Task<MailOperationResult> SetReadAsync(IReadOnlyList<MailOperationTarget> targets, bool read, CancellationToken ct = default) =>
-        RunAccountBatchesAsync(targets, ct, (session, accountTargets, token) => SetFlagsAccountAsync(session, accountTargets, token, read, null));
+        SetFlagsWithLocalAsync(targets, read, null, ct);
 
     public Task<MailOperationResult> SetStarredAsync(IReadOnlyList<MailOperationTarget> targets, bool starred, CancellationToken ct = default) =>
-        RunAccountBatchesAsync(targets, ct, (session, accountTargets, token) => SetFlagsAccountAsync(session, accountTargets, token, null, starred));
+        SetFlagsWithLocalAsync(targets, null, starred, ct);
 
     public async Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(string accountId, CancellationToken ct = default)
     {
@@ -70,6 +70,54 @@ public sealed class MailOperationService
             await using var session = await _openSession(accountId, token).ConfigureAwait(false);
             return await session.ListMailboxesAsync(token).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>删除 / 归档 / 移动是服务器文件夹操作；从 .eml / mbox 导入的本地邮件没有服务器对象，直接逐封失败，不能拿本地高 UID 去碰服务器。</summary>
+    private async Task<MailOperationResult> RunServerOnlyAsync(
+        IReadOnlyList<MailOperationTarget> targets,
+        CancellationToken ct,
+        Func<IImapMailSession, IReadOnlyList<MailOperationTarget>, CancellationToken, Task<MailOperationResult>> run)
+    {
+        var remote = targets.Where(t => !t.IsLocal).ToList();
+        var localFailures = targets.Where(t => t.IsLocal)
+            .Select(t => new MailOperationFailure(t, "本地导入邮件只在本地，不能执行服务器删除 / 移动。"))
+            .ToList();
+        if (remote.Count == 0)
+            return new MailOperationResult(Array.Empty<string>(), Array.Empty<MailOperationMove>(), localFailures);
+        var result = await RunAccountBatchesAsync(remote, ct, run).ConfigureAwait(false);
+        return new MailOperationResult(result.SucceededIds, result.Moves, result.Failures.Concat(localFailures).ToList());
+    }
+
+    /// <summary>已读 / 星标对导入邮件只写本地 SQLite；服务器邮件仍按原流程先改服务器再落库。</summary>
+    private async Task<MailOperationResult> SetFlagsWithLocalAsync(
+        IReadOnlyList<MailOperationTarget> targets,
+        bool? read,
+        bool? starred,
+        CancellationToken ct)
+    {
+        var local = targets.Where(t => t.IsLocal).ToList();
+        var remote = targets.Where(t => !t.IsLocal).ToList();
+        var succeeded = new List<string>();
+        var failures = new List<MailOperationFailure>();
+        if (local.Count > 0)
+        {
+            try
+            {
+                await _emails.ApplyOperationFlagsAsync(local.Select(t => t.EmailId).ToList(), read, starred, ct).ConfigureAwait(false);
+                succeeded.AddRange(local.Select(t => t.EmailId));
+            }
+            catch (Exception ex)
+            {
+                foreach (var target in local) failures.Add(new MailOperationFailure(target, "本地标记更新失败：" + Describe(ex)));
+            }
+        }
+        if (remote.Count > 0)
+        {
+            var result = await RunAccountBatchesAsync(remote, ct, (session, accountTargets, token) => SetFlagsAccountAsync(session, accountTargets, token, read, starred)).ConfigureAwait(false);
+            succeeded.AddRange(result.SucceededIds);
+            failures.AddRange(result.Failures);
+        }
+        return new MailOperationResult(succeeded, Array.Empty<MailOperationMove>(), failures);
     }
 
     private async Task<MailOperationResult> RunAccountBatchesAsync(

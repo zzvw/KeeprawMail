@@ -4,7 +4,7 @@
 
 自本版本起，账号密码/授权码与 OAuth Token **不再以明文写入 SQLite**。
 
-* 位置：`%LOCALAPPDATA%\KeeprawMail\credentials\<SHA256(键)>.bin`
+* 位置：当前数据目录下的 `credentials\<SHA256(键)>.bin`；默认数据目录是 `%LOCALAPPDATA%\KeeprawMail`，便携模式 / 自定义数据目录会随之改变
 * 加密：Windows **DPAPI，作用域 CurrentUser**（附加应用专属熵）。只有同一台电脑上的同一个 Windows 用户能解密；
   复制数据库或凭据文件到其他电脑/其他用户均无法解密。
 * 每个 OAuth 账号的 Access Token、过期时间、Refresh Token 作为**一个整体**加密保存，刷新时原子替换。
@@ -38,5 +38,5 @@
 
 ### 已知限制
 
-* 重装 Windows、更换 Windows 用户或在另一台电脑上使用同一数据库时，DPAPI 无法解密，需要重新输入密码 / 重新登录 Gmail。
+* 重装 Windows、更换 Windows 用户或在另一台电脑上使用同一数据库时，DPAPI 无法解密，需要重新输入密码 / 重新登录 Gmail。跨电脑迁移可使用备份 ZIP 的可选“加密导出凭据”（由用户输入的备份密码加密），或不导出凭据、恢复后重新输入 / 授权；详见 docs/Backup.md。
 * 旧版本程序打开已迁移的数据库时会看到空密码，需先执行回滚。

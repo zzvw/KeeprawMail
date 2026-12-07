@@ -132,7 +132,7 @@ public sealed partial class EmailStore
                 using var cmd = c.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = @"UPDATE Emails SET IsRead = $R, IsStarred = $S
-                    WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND (IsRead IS NOT $R OR IsStarred IS NOT $S)";
+                    WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(IsLocal,0)=0 AND (IsRead IS NOT $R OR IsStarred IS NOT $S)";
                 cmd.Parameters.AddWithValue("$A", accountId);
                 cmd.Parameters.AddWithValue("$M", mailboxName);
                 var pR = cmd.Parameters.Add("$R", SqliteType.Integer);
@@ -185,7 +185,7 @@ public sealed partial class EmailStore
                 using (var q = c.CreateCommand())
                 {
                     q.Transaction = tx;
-                    q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL AND IFNULL(BodyLocalPath,'') <> ''";
+                    q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL AND IFNULL(IsLocal,0)=0 AND IFNULL(BodyLocalPath,'') <> ''";
                     q.Parameters.AddWithValue("$A", accountId);
                     q.Parameters.AddWithValue("$M", mailboxName);
                     using var rd = await q.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -193,7 +193,7 @@ public sealed partial class EmailStore
                 }
                 using var d = c.CreateCommand();
                 d.Transaction = tx;
-                d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL";
+                d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL AND IFNULL(IsLocal,0)=0";
                 d.Parameters.AddWithValue("$A", accountId);
                 d.Parameters.AddWithValue("$M", mailboxName);
                 removed += await d.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -225,7 +225,7 @@ public sealed partial class EmailStore
             using (var q = c.CreateCommand())
             {
                 q.Transaction = tx;
-                q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND IFNULL(BodyLocalPath,'') <> ''";
+                q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND IFNULL(IsLocal,0)=0 AND IFNULL(BodyLocalPath,'') <> ''";
                 q.Parameters.AddWithValue("$A", accountId);
                 q.Parameters.AddWithValue("$M", mailboxName);
                 using var rd = await q.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -235,7 +235,7 @@ public sealed partial class EmailStore
             using (var d = c.CreateCommand())
             {
                 d.Transaction = tx;
-                d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M";
+                d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M AND IFNULL(IsLocal,0)=0";
                 d.Parameters.AddWithValue("$A", accountId);
                 d.Parameters.AddWithValue("$M", mailboxName);
                 removed = await d.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -258,13 +258,13 @@ public sealed partial class EmailStore
         if (uids.Count == 0) return (0, paths);
         using var q = c.CreateCommand();
         q.Transaction = tx;
-        q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(BodyLocalPath, '') <> ''";
+        q.CommandText = "SELECT BodyLocalPath FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(IsLocal,0)=0 AND IFNULL(BodyLocalPath, '') <> ''";
         q.Parameters.AddWithValue("$A", accountId);
         q.Parameters.AddWithValue("$M", mailboxName);
         var qU = q.Parameters.Add("$U", SqliteType.Integer);
         using var d = c.CreateCommand();
         d.Transaction = tx;
-        d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U";
+        d.CommandText = "DELETE FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(IsLocal,0)=0";
         d.Parameters.AddWithValue("$A", accountId);
         d.Parameters.AddWithValue("$M", mailboxName);
         var dU = d.Parameters.Add("$U", SqliteType.Integer);
@@ -284,7 +284,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT ImapUid FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL ORDER BY ImapUid";
+        cmd.CommandText = "SELECT ImapUid FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL AND IFNULL(IsLocal,0)=0 ORDER BY ImapUid";
         cmd.Parameters.AddWithValue("$A", accountId);
         cmd.Parameters.AddWithValue("$M", mailboxName);
         var list = new List<uint>();
@@ -302,7 +302,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL AND ImapUid <= $U";
+        cmd.CommandText = "SELECT COUNT(*) FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL AND IFNULL(IsLocal,0)=0 AND ImapUid <= $U";
         cmd.Parameters.AddWithValue("$A", accountId);
         cmd.Parameters.AddWithValue("$M", mailboxName);
         cmd.Parameters.AddWithValue("$U", (long)maxUid);
@@ -315,7 +315,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL";
+        cmd.CommandText = "SELECT COUNT(*) FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NULL AND IFNULL(IsLocal,0)=0";
         cmd.Parameters.AddWithValue("$A", accountId);
         cmd.Parameters.AddWithValue("$M", mailboxName);
         return (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
@@ -329,7 +329,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT ImapUid, Subject, SenderAddress, Date, BodyLocalPath, Snippet FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U";
+        cmd.CommandText = "SELECT ImapUid, Subject, SenderAddress, Date, BodyLocalPath, Snippet FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid = $U AND IFNULL(IsLocal,0)=0";
         cmd.Parameters.AddWithValue("$A", accountId);
         cmd.Parameters.AddWithValue("$M", mailboxName);
         var pU = cmd.Parameters.Add("$U", SqliteType.Integer);
@@ -355,7 +355,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT MIN(ImapUid) FROM (SELECT ImapUid FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL ORDER BY ImapUid DESC LIMIT $N)";
+        cmd.CommandText = @"SELECT MIN(ImapUid) FROM (SELECT ImapUid FROM Emails WHERE AccountId = $A AND Mailbox = $M AND ImapUid IS NOT NULL AND IFNULL(IsLocal,0)=0 ORDER BY ImapUid DESC LIMIT $N)";
         cmd.Parameters.AddWithValue("$A", accountId);
         cmd.Parameters.AddWithValue("$M", mailboxName);
         cmd.Parameters.AddWithValue("$N", count);
