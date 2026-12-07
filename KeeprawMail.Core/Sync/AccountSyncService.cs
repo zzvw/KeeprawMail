@@ -16,12 +16,14 @@ public sealed class AccountSyncService
 {
     private readonly MailboxSyncEngine _engine;
     private readonly Action<string>? _log;
+    private readonly AccountCriticalSection? _criticalSection;
     private readonly SingleFlight<string, AccountSyncReport> _flight = new(StringComparer.Ordinal);
 
-    public AccountSyncService(MailboxSyncEngine engine, Action<string>? log = null)
+    public AccountSyncService(MailboxSyncEngine engine, Action<string>? log = null, AccountCriticalSection? criticalSection = null)
     {
         _engine = engine;
         _log = log;
+        _criticalSection = criticalSection;
     }
 
     public bool IsSyncing(string accountId) => _flight.IsRunning(accountId);
@@ -38,6 +40,15 @@ public sealed class AccountSyncService
     }
 
     private async Task<AccountSyncReport> RunAsync(string accountId, string email,
+        Func<CancellationToken, Task<AccountSyncConnection>> connect, IProgress<MailboxSyncProgress>? progress, CancellationToken ct)
+    {
+        if (_criticalSection != null)
+            return await _criticalSection.RunAsync(accountId,
+                token => RunConnectedAsync(accountId, email, connect, progress, token), ct).ConfigureAwait(false);
+        return await RunConnectedAsync(accountId, email, connect, progress, ct).ConfigureAwait(false);
+    }
+
+    private async Task<AccountSyncReport> RunConnectedAsync(string accountId, string email,
         Func<CancellationToken, Task<AccountSyncConnection>> connect, IProgress<MailboxSyncProgress>? progress, CancellationToken ct)
     {
         var report = new AccountSyncReport(accountId, email);

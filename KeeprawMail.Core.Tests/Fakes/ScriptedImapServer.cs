@@ -24,6 +24,7 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         public required MimeMessage Mime { get; init; }
         public bool Seen { get; set; }
         public bool Flagged { get; set; }
+        public bool Deleted { get; set; }
         public ulong ModSeq { get; set; }
         public DateTimeOffset InternalDate { get; set; }
         internal byte[] Raw = Array.Empty<byte>();
@@ -36,6 +37,8 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         public uint UidValidity { get; set; } = 1;
         public uint UidNext { get; set; } = 1;
         public ulong HighestModSeq { get; set; } = 1;
+        /// <summary>SPECIAL-USE 属性名（不含反斜杠），例如 Trash / Archive。</summary>
+        public string? SpecialUse { get; set; }
         public List<Message> Messages { get; } = new();
     }
 
@@ -67,6 +70,9 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
     /// "NO Some messages could not be FETCHed (Failure)"（Gmail 在集合中某一封无法取出时的真实行为），不返回任何数据。
     /// </summary>
     public Func<uint, bool>? StructureFetchFault { get; set; }
+
+    /// <summary>邮件写操作故障注入：参数为去掉 tag 的命令；返回 "NO" 时服务器拒绝且不执行，返回 "DROP" 时执行前断开连接。</summary>
+    public Func<string, string?>? OperationFault { get; set; }
     public long BytesSent;
 
     public ScriptedImapServer()
@@ -147,7 +153,7 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         }
     }
 
-    private string Capabilities => "IMAP4rev1 LITERAL+" + (CondStore ? " CONDSTORE" : "");
+    private string Capabilities => "IMAP4rev1 LITERAL+ UIDPLUS MOVE NAMESPACE SPECIAL-USE" + (CondStore ? " CONDSTORE" : "");
 
     private async Task HandleAsync(TcpClient client)
     {
@@ -180,10 +186,13 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                         await WriteAsync(stream, $"* BYE bye\r\n{tag} OK bye\r\n");
                         return;
                     }
+                    else if (upper.StartsWith("NAMESPACE"))
+                        await WriteAsync(stream, $"* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n{tag} OK namespace done\r\n");
                     else if (upper.StartsWith("LIST"))
                         await WriteAsync(stream, HandleList(rest) + $"{tag} OK list done\r\n");
                     else if (upper.StartsWith("EXAMINE") || upper.StartsWith("SELECT"))
                     {
+                        var readOnly = upper.StartsWith("EXAMINE");
                         var name = ParseMailboxArg(rest[(rest.IndexOf(' ') + 1)..]);
                         Mailbox? mb;
                         lock (_gate) Mailboxes.TryGetValue(name, out mb);
@@ -196,10 +205,42 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                                    $"* {mb.Messages.Count} EXISTS\r\n* 0 RECENT\r\n" +
                                    $"* OK [UIDVALIDITY {mb.UidValidity}] ok\r\n* OK [UIDNEXT {mb.UidNext}] ok\r\n" +
                                    (CondStore ? $"* OK [HIGHESTMODSEQ {mb.HighestModSeq}] ok\r\n" : "") +
-                                   "* OK [PERMANENTFLAGS ()] ok\r\n" +
-                                   $"{tag} OK [READ-ONLY] opened\r\n";
+                                   (readOnly ? "* OK [PERMANENTFLAGS ()] ok\r\n" : "* OK [PERMANENTFLAGS (\\Seen \\Flagged \\Deleted \\Draft \\Answered)] ok\r\n") +
+                                   $"{tag} OK [{(readOnly ? "READ-ONLY" : "READ-WRITE")}] opened\r\n";
                         }
                         await WriteAsync(stream, resp);
+                    }
+                    else if (upper.StartsWith("UID STORE") && selected != null)
+                    {
+                        if (OperationFault?.Invoke(rest) is { } fault)
+                        {
+                            if (fault == "DROP") return;
+                            await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected operation failure\r\n");
+                            continue;
+                        }
+                        await WriteAsync(stream, HandleStore(selected, rest["UID STORE ".Length..]) + $"{tag} OK store done\r\n");
+                    }
+                    else if ((upper.StartsWith("UID COPY") || upper.StartsWith("UID MOVE")) && selected != null)
+                    {
+                        if (OperationFault?.Invoke(rest) is { } fault)
+                        {
+                            if (fault == "DROP") return;
+                            await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected operation failure\r\n");
+                            continue;
+                        }
+                        var move = upper.StartsWith("UID MOVE");
+                        var response = HandleCopyOrMove(selected, rest[(move ? "UID MOVE ".Length : "UID COPY ".Length)..], move, out var copyUid);
+                        await WriteAsync(stream, response + $"{tag} OK [COPYUID {copyUid}] {(move ? "move" : "copy")} done\r\n");
+                    }
+                    else if (upper.StartsWith("UID EXPUNGE") && selected != null)
+                    {
+                        if (OperationFault?.Invoke(rest) is { } fault)
+                        {
+                            if (fault == "DROP") return;
+                            await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected operation failure\r\n");
+                            continue;
+                        }
+                        await WriteAsync(stream, HandleUidExpunge(selected, rest["UID EXPUNGE ".Length..]) + $"{tag} OK expunge done\r\n");
                     }
                     else if (upper.StartsWith("UID SEARCH") && selected != null)
                         await WriteAsync(stream, HandleSearch(selected, rest["UID SEARCH ".Length..]) + $"{tag} OK search done\r\n");
@@ -239,19 +280,145 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         }
     }
 
+    private string HandleStore(Mailbox mb, string args)
+    {
+        // <set> +FLAGS[.SILENT] (\Seen \Flagged \Deleted) / -FLAGS...
+        var m = Regex.Match(args, @"^(\S+)\s+([+-])FLAGS(\.SILENT)?\s+\(([^)]*)\)$", RegexOptions.IgnoreCase);
+        if (!m.Success) throw new NotSupportedException(args);
+        var add = m.Groups[2].Value == "+";
+        var silent = m.Groups[3].Success;
+        var flags = m.Groups[4].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => x.ToUpperInvariant()).ToList();
+        var untagged = new StringBuilder();
+        lock (_gate)
+        {
+            var all = mb.Messages.Select(x => x.Uid).ToList();
+            foreach (var uid in MatchUidSet(all, m.Groups[1].Value))
+            {
+                var message = mb.Messages.Single(x => x.Uid == uid);
+                foreach (var flag in flags)
+                {
+                    if (flag == "\\SEEN") message.Seen = add;
+                    else if (flag == "\\FLAGGED") message.Flagged = add;
+                    else if (flag == "\\DELETED") message.Deleted = add;
+                }
+                message.ModSeq = ++mb.HighestModSeq;
+                if (!silent)
+                {
+                    var seq = mb.Messages.IndexOf(message) + 1;
+                    var active = string.Join(" ", new[] { message.Seen ? "\\Seen" : null, message.Flagged ? "\\Flagged" : null, message.Deleted ? "\\Deleted" : null }.Where(x => x != null));
+                    untagged.Append($"* {seq} FETCH (UID {uid} FLAGS ({active}))\r\n");
+                }
+            }
+        }
+        return untagged.ToString();
+    }
+
+    private string HandleCopyOrMove(Mailbox source, string args, bool move, out string copyUid)
+    {
+        var sp = args.IndexOf(' ');
+        if (sp < 0) throw new NotSupportedException(args);
+        var set = args[..sp];
+        var destinationName = ParseMailboxArg(args[(sp + 1)..]);
+        Mailbox? destination;
+        lock (_gate) Mailboxes.TryGetValue(destinationName, out destination);
+        if (destination == null) throw new InvalidOperationException("destination mailbox missing: " + destinationName);
+
+        var sources = new List<uint>();
+        var destinations = new List<uint>();
+        var expunges = new StringBuilder();
+        lock (_gate)
+        {
+            var uids = MatchUidSet(source.Messages.Select(x => x.Uid).ToList(), set);
+            foreach (var uid in uids)
+            {
+                var message = source.Messages.Single(x => x.Uid == uid);
+                var copy = new Message
+                {
+                    Uid = destination.UidNext++, Mime = message.Mime, Seen = message.Seen, Flagged = message.Flagged, Deleted = false,
+                    ModSeq = ++destination.HighestModSeq, InternalDate = message.InternalDate, Raw = message.Raw, Parsed = message.Parsed,
+                };
+                destination.Messages.Add(copy);
+                sources.Add(uid);
+                destinations.Add(copy.Uid);
+            }
+            if (move)
+            {
+                // EXPUNGE 响应使用删除前的消息序号；按从后到前发送，避免客户端按旧序号误解后续行。
+                var expunged = new List<(int Seq, uint Uid)>();
+                foreach (var uid in uids)
+                {
+                    var index = source.Messages.FindIndex(x => x.Uid == uid);
+                    if (index >= 0)
+                    {
+                        expunged.Add((index + 1, uid));
+                        source.Messages.RemoveAt(index);
+                        source.HighestModSeq++;
+                    }
+                }
+                foreach (var item in expunged.OrderByDescending(x => x.Seq)) expunges.Append($"* {item.Seq} EXPUNGE\r\n");
+            }
+        }
+        copyUid = destination.UidValidity + " " + CompressUidSet(sources) + " " + CompressUidSet(destinations);
+        return expunges.ToString();
+    }
+
+    private string HandleUidExpunge(Mailbox mb, string set)
+    {
+        var expunged = new List<(int Seq, uint Uid)>();
+        lock (_gate)
+        {
+            var uids = MatchUidSet(mb.Messages.Select(x => x.Uid).ToList(), set.Trim());
+            foreach (var uid in uids)
+            {
+                var index = mb.Messages.FindIndex(x => x.Uid == uid && x.Deleted);
+                if (index < 0) continue;
+                expunged.Add((index + 1, uid));
+                mb.Messages.RemoveAt(index);
+                mb.HighestModSeq++;
+            }
+        }
+        var sb = new StringBuilder();
+        foreach (var item in expunged.OrderByDescending(x => x.Seq)) sb.Append($"* {item.Seq} EXPUNGE\r\n");
+        return sb.ToString();
+    }
+
+    private static string CompressUidSet(IReadOnlyList<uint> uids)
+    {
+        if (uids.Count == 0) return "";
+        var ordered = uids.OrderBy(u => u).ToList();
+        var parts = new List<string>();
+        var start = ordered[0];
+        var previous = start;
+        for (var i = 1; i <= ordered.Count; i++)
+        {
+            if (i < ordered.Count && ordered[i] == previous + 1)
+            {
+                previous = ordered[i];
+                continue;
+            }
+            parts.Add(start == previous ? start.ToString(CultureInfo.InvariantCulture) : start + ":" + previous);
+            if (i < ordered.Count) start = previous = ordered[i];
+        }
+        return string.Join(',', parts);
+    }
+
     private string HandleList(string rest)
     {
-        // LIST "" "pattern"
+        // LIST "" "pattern"（MailKit 也可能按 SPECIAL-USE 发送 RETURN (...) 扩展；测试只需要文件夹名和属性）
         var args = Regex.Matches(rest, "\"((?:[^\"\\\\]|\\\\.)*)\"|(\\S+)").Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).ToList();
-        var pattern = args.Count >= 3 ? Unescape(args[2]) : "";
+        var pattern = args.Count >= 3 ? Unescape(args[2]) : "*";
         var sb = new StringBuilder();
         if (pattern.Length == 0) return "* LIST (\\Noselect) \"/\" \"\"\r\n";
         lock (_gate)
         {
-            foreach (var name in Mailboxes.Keys)
+            foreach (var pair in Mailboxes)
             {
+                var name = pair.Key;
                 if (pattern == "*" || pattern == "%" || name.Equals(pattern, StringComparison.Ordinal) || (pattern.Equals("INBOX", StringComparison.OrdinalIgnoreCase) && name == "INBOX"))
-                    sb.Append($"* LIST (\\HasNoChildren) \"/\" {Quote(name)}\r\n");
+                {
+                    var attrs = pair.Value.SpecialUse is { Length: > 0 } s ? "\\" + s + " \\HasNoChildren" : "\\HasNoChildren";
+                    sb.Append($"* LIST ({attrs}) \"/\" {Quote(name)}\r\n");
+                }
             }
             if (pattern.Equals("INBOX", StringComparison.OrdinalIgnoreCase) && !Mailboxes.ContainsKey("INBOX"))
                 sb.Append("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");

@@ -276,6 +276,7 @@ public class FullDownloadTests : IAsyncLifetime
         public bool IsConnected => true;
         public bool SupportsCondStore => false;
         public bool SupportsQResync => false;
+        public bool SupportsUidPlus => false;
         public Task<MailboxSnapshot> OpenMailboxAsync(string mailboxName, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<uint>> SearchUidsFromAsync(uint minUid, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<uint>> SearchAllUidsAsync(CancellationToken ct) => throw new NotSupportedException();
@@ -291,6 +292,11 @@ public class FullDownloadTests : IAsyncLifetime
                 + "slow body " + uid);
             await output.WriteAsync(bytes, ct);
         }
+        public Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task SetSeenAsync(string mailboxName, IReadOnlyList<uint> uids, bool seen, CancellationToken ct) => throw new NotSupportedException();
+        public Task SetFlaggedAsync(string mailboxName, IReadOnlyList<uint> uids, bool flagged, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UidMapping>> MoveMessagesAsync(string sourceMailbox, IReadOnlyList<uint> uids, string destinationMailbox, CancellationToken ct) => throw new NotSupportedException();
+        public Task PermanentlyDeleteMessagesAsync(string mailboxName, IReadOnlyList<uint> uids, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

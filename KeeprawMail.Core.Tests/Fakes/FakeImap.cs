@@ -86,7 +86,8 @@ public sealed class FakeImapServer
     public bool CondStore { get; set; }
     public bool QResync { get; set; }
 
-    public int Opens, SearchFrom, SearchAll, MetadataFetches, MetadataMessages, FlagFetches, FlagMessages, BodyFetches, SessionsCreated, PreviewFetches, PreviewMessages;
+    public int Opens, SearchFrom, SearchAll, MetadataFetches, MetadataMessages, FlagFetches, FlagMessages, BodyFetches, SessionsCreated, PreviewFetches, PreviewMessages, StoreOperations, MoveOperations, ExpungeOperations, MailboxLists;
+    public Func<Exception>? OperationFailure { get; set; }
     public List<(string Mailbox, IReadOnlyList<uint> Uids)> PreviewRequests { get; } = new();
 
     /// <summary>故障注入：预览请求抛出的异常（为 null 时正常）。</summary>
@@ -214,6 +215,79 @@ public sealed class FakeImapSession : IImapMailSession
         lock (mb) mb.Messages.TryGetValue(uid, out m);
         if (m == null) throw new RemoteMessageNotFoundException("服务器上已找不到这封邮件");
         await output.WriteAsync(m.RawBytes(), ct).ConfigureAwait(false);
+    }
+
+    public bool SupportsUidPlus => true;
+
+    public Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _server.MailboxLists);
+        if (_server.OperationFailure is { } fail) throw fail();
+        IReadOnlyList<RemoteMailboxInfo> result = _server.Mailboxes.Values.Select(mb => new RemoteMailboxInfo(mb.Name, InferRole(mb.Name))).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return Task.FromResult(result);
+    }
+
+    private static RemoteMailboxRole InferRole(string name)
+    {
+        if (name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Inbox;
+        if (name.Equals("Trash", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Items", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Messages", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Trash", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Trash;
+        if (name.Equals("Archive", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/All Mail", StringComparison.OrdinalIgnoreCase) || name.Equals("All Mail", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Archive;
+        return RemoteMailboxRole.None;
+    }
+
+    private FakeMailbox Mailbox(string name) => _server.Mailboxes.TryGetValue(name, out var mb) ? mb : throw new IOException($"NO [NONEXISTENT] {name}");
+
+    public Task SetSeenAsync(string mailboxName, IReadOnlyList<uint> uids, bool seen, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _server.StoreOperations);
+        if (_server.OperationFailure is { } fail) throw fail();
+        var mb = Mailbox(mailboxName);
+        lock (mb) foreach (var uid in uids) if (mb.Messages.TryGetValue(uid, out var m)) m.Seen = seen;
+        return Task.CompletedTask;
+    }
+
+    public Task SetFlaggedAsync(string mailboxName, IReadOnlyList<uint> uids, bool flagged, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _server.StoreOperations);
+        if (_server.OperationFailure is { } fail) throw fail();
+        var mb = Mailbox(mailboxName);
+        lock (mb) foreach (var uid in uids) if (mb.Messages.TryGetValue(uid, out var m)) m.Flagged = flagged;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<UidMapping>> MoveMessagesAsync(string sourceMailbox, IReadOnlyList<uint> uids, string destinationMailbox, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _server.MoveOperations);
+        if (_server.OperationFailure is { } fail) throw fail();
+        var source = Mailbox(sourceMailbox);
+        var destination = Mailbox(destinationMailbox);
+        var mappings = new List<UidMapping>();
+        lock (source)
+        lock (destination)
+        {
+            foreach (var uid in uids.Distinct().OrderBy(u => u))
+            {
+                if (!source.Messages.Remove(uid, out var m)) continue;
+                var copy = new FakeMessage
+                {
+                    Uid = destination.UidNext++, Subject = m.Subject, SenderName = m.SenderName, SenderAddress = m.SenderAddress,
+                    Recipients = m.Recipients, Cc = m.Cc, Date = m.Date, Seen = m.Seen, Flagged = m.Flagged,
+                    ModSeq = ++destination.HighestModSeq, Body = m.Body, Raw = m.Raw,
+                };
+                destination.Messages[copy.Uid] = copy;
+                mappings.Add(new UidMapping(uid, copy.Uid));
+            }
+        }
+        return Task.FromResult<IReadOnlyList<UidMapping>>(mappings);
+    }
+
+    public Task PermanentlyDeleteMessagesAsync(string mailboxName, IReadOnlyList<uint> uids, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _server.ExpungeOperations);
+        if (_server.OperationFailure is { } fail) throw fail();
+        var mb = Mailbox(mailboxName);
+        lock (mb) foreach (var uid in uids) mb.Expunge(uid);
+        return Task.CompletedTask;
     }
 
     public ValueTask DisposeAsync()
