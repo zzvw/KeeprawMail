@@ -241,14 +241,18 @@ public sealed class MailOperationService
         var moves = new List<MailOperationMove>();
         var localMoves = new List<LocalEmailMove>();
         var sourcePaths = new List<string>();
+        var targetsByUid = executable.ToDictionary(t => t.Uid);
         foreach (var mapping in mappings)
         {
-            var target = executable.Single(t => t.Uid == mapping.SourceUid);
+            if (!targetsByUid.TryGetValue(mapping.SourceUid, out var target)) continue;
             var source = rows[target.EmailId];
             var destinationPath = _rawStore.GetMessagePath(source.AccountId, destinationMailbox, mapping.DestinationUid);
             moves.Add(new MailOperationMove(target.EmailId, EmailIdentity.Build(source.AccountId, destinationMailbox, mapping.DestinationUid), destinationMailbox, mapping.DestinationUid));
             localMoves.Add(new LocalEmailMove(source, destinationMailbox, mapping.DestinationUid, destinationPath));
         }
+        var mappedUids = mappings.Select(m => m.SourceUid).ToHashSet();
+        foreach (var missing in executable.Where(t => !mappedUids.Contains(t.Uid)))
+            failures.Add(new MailOperationFailure(missing, "服务器没有返回这封邮件的目标 UID 映射；这封邮件本地未改。"));
 
         try
         {

@@ -178,6 +178,27 @@ public class MailOperationTests : IAsyncLifetime
         foreach (var row in rows) Assert.Null(await _db.Emails.GetByIdAsync(row.Id));
     }
 
+    [Fact]
+    public async Task Move_WhenServerOmitsUidMapping_ThatMessageStaysLocalAndIsReported()
+    {
+        _server.AddMailbox("Work");
+        var rows = await SeedDownloadedAsync(2);
+        var missing = rows[1];
+        Assert.Equal(1, _server.Mailboxes["INBOX"].Messages.RemoveAll(m => m.Uid == missing.ImapUid!.Value));
+
+        var result = await Service().MoveAsync(Targets(rows), "Work");
+
+        Assert.Single(result.SucceededIds);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(missing.Id, failure.Target.EmailId);
+        Assert.Contains("目标 UID 映射", failure.Error);
+        Assert.Empty(_server.Mailboxes["INBOX"].Messages); // 服务器上真实存在的一封已移走；缺失 UID 没有映射，只在本地保留并报告
+        Assert.Single(_server.Mailboxes["Work"].Messages);
+        var inbox = await _db.MailboxAsync("acc", "INBOX");
+        Assert.Single(inbox);
+        Assert.Equal(missing.Id, inbox[0].Id);
+    }
+
     [Theory]
     [InlineData("NO")]
     [InlineData("DROP")]

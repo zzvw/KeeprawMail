@@ -219,9 +219,8 @@ public sealed class MailKitImapSession : IImapMailSession
         var result = new List<UidMapping>(ids.Count);
         foreach (var id in ids)
         {
-            if (!map.TryGetValue(id, out var destinationId))
-                throw new IOException("服务器移动命令成功，但没有返回完整的 COPYUID 映射，无法安全更新本地索引。");
-            result.Add(new UidMapping(id.Id, destinationId.Id));
+            if (map.TryGetValue(id, out var destinationId))
+                result.Add(new UidMapping(id.Id, destinationId.Id));
         }
         return result;
     }
