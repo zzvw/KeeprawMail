@@ -49,9 +49,24 @@
                         <SymbolIcon Symbol="Delete"/>
                     </AppBarButton.Icon>
                 </AppBarButton>
-                <AppBarButton Label="Mark as Unread" Command="{x:Bind ViewModel.MarkAsUnreadCommand}">
+                <AppBarButton Label="Archive" Click="ArchiveButton_Click">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE8B7;"/>
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton Label="Move" Click="MoveButton_Click">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE8DE;"/>
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton Label="Mark as Read" Click="MarkReadButton_Click">
                     <AppBarButton.Icon>
                         <FontIcon Glyph="&#xE9D5;"/>
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton Label="Mark as Unread" Click="MarkUnreadButton_Click">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE8A1;"/>
                     </AppBarButton.Icon>
                 </AppBarButton>
                 <AppBarButton Label="Forward" Click="ForwardButton_Click">
@@ -126,7 +141,7 @@
 
                 <ListView Grid.Row="1"
                           x:Name="EmailListView"
-                          SelectionMode="Single"
+                          SelectionMode="Extended"
                           SelectionChanged="EmailListView_SelectionChanged">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="models:EmailMessage">

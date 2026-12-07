@@ -35,7 +35,14 @@ namespace KeeprawMail.Views
             SyncEmailList();
             ViewModel.Emails.CollectionChanged += OnEmailsCollectionChanged;
             ViewModel.SyncFinishedWithProblems += OnSyncFinishedWithProblems;
-            this.Unloaded += (s, e) => ViewModel.SyncFinishedWithProblems -= OnSyncFinishedWithProblems;
+            ViewModel.MailOperationFailed += OnMailOperationFailed;
+            ViewModel.MailEntriesRemoved += OnMailEntriesRemoved;
+            this.Unloaded += (s, e) =>
+            {
+                ViewModel.SyncFinishedWithProblems -= OnSyncFinishedWithProblems;
+                ViewModel.MailOperationFailed -= OnMailOperationFailed;
+                ViewModel.MailEntriesRemoved -= OnMailEntriesRemoved;
+            };
         }
 
         /// <summary>同步有失败时弹窗列出失败账号、失败阶段与可操作的说明（状态栏只放得下一行）。</summary>
@@ -51,6 +58,43 @@ namespace KeeprawMail.Views
                 XamlRoot = this.XamlRoot
             };
             try { await dialog.ShowAsync(); } catch { /* 已有对话框打开时忽略，状态栏仍显示摘要 */ }
+        }
+
+        /// <summary>邮件操作失败：逐封列出服务器返回 / 断线 / 本地更新失败原因，不能只写调试日志。</summary>
+        private async void OnMailOperationFailed(object? sender, System.Collections.Generic.IReadOnlyList<string> lines)
+        {
+            if (this.XamlRoot == null || lines.Count == 0) return;
+            var dialog = new ContentDialog
+            {
+                Title = "邮件操作未完成",
+                Content = new ScrollViewer { Content = new TextBlock { Text = string.Join("\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 400 },
+                CloseButtonText = "知道了",
+                XamlRoot = this.XamlRoot
+            };
+            try { await dialog.ShowAsync(); } catch { /* 已有对话框打开时状态栏仍显示摘要 */ }
+        }
+
+        /// <summary>删除 / 归档 / 移动成功后，源邮件 ID 已不存在；关闭仍指向旧 ID 的阅读标签页。</summary>
+        private void OnMailEntriesRemoved(object? sender, System.Collections.Generic.IReadOnlyList<string> removedIds)
+        {
+            foreach (var id in removedIds)
+            {
+                if (_openTabs.Remove(id, out var tab))
+                {
+                    if (_tabLoads.Remove(tab, out var load))
+                    {
+                        load.Cancel();
+                        load.Dispose();
+                    }
+                    EmailTabView.TabItems.Remove(tab);
+                    if (tab.Content is Grid grid) CloseWebViews(grid);
+                }
+            }
+            if (EmailTabView.TabItems.Count == 0)
+            {
+                EmailTabView.Visibility = Visibility.Collapsed;
+                PlaceholderText.Visibility = Visibility.Visible;
+            }
         }
 
         private void EmailListView_Loaded(object sender, RoutedEventArgs e)
@@ -144,17 +188,17 @@ namespace KeeprawMail.Views
         {
             System.Diagnostics.Debug.WriteLine($"==> EmailListView_SelectionChanged 被调用");
             
-            if (EmailListView.SelectedItem is EmailMessage selectedEmail)
+            if (EmailListView.SelectedItems.Count == 1 && e.AddedItems.Count == 1 && EmailListView.SelectedItem is EmailMessage selectedEmail)
             {
                 System.Diagnostics.Debug.WriteLine($"==> 选中邮件: {selectedEmail.Subject} (ID: {selectedEmail.Id})");
                 
                 // 更新 ViewModel (保持兼容性)
                 ViewModel.SelectedEmail = selectedEmail;
                 
-                // 标记为已读 (持久化)
+                // 标记为已读：服务器失败时邮件保持未读，并弹出原因
                 if (!selectedEmail.IsRead)
                 {
-                    await ViewModel.MarkAsReadAsync(selectedEmail);
+                    _ = ViewModel.MarkAsReadAsync(selectedEmail); // 不阻塞打开本地正文；失败会弹出原因并保持未读
                 }
 
                 // 检查是否已打开该邮件的标签页
@@ -493,59 +537,76 @@ namespace KeeprawMail.Views
             }
         }
 
+        private List<EmailMessage> SelectedEmails() => EmailListView.SelectedItems.Cast<EmailMessage>().ToList();
+
         private async void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
-            if (EmailListView.SelectedItem is EmailMessage email)
-            {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 开始删除邮件: Subject={email.Subject}, ID={email.Id}");
-                
-                // 1. 从 UI 移除
-                ViewModel.Emails.Remove(email);
-                
-                // 2. 关闭标签页
-                if (_openTabs.ContainsKey(email.Id))
-                {
-                    var tab = _openTabs[email.Id];
-                    EmailTabView.TabItems.Remove(tab);
-                    _openTabs.Remove(email.Id);
-                }
+            await ViewModel.DeleteMessagesAsync(SelectedEmails());
+        }
 
-                // 3. 后台删除 (IMAP + DB)
+        private async void ArchiveButton_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ArchiveMessagesAsync(SelectedEmails());
+        }
+
+        private async void MarkReadButton_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.SetMessagesReadAsync(SelectedEmails(), read: true);
+        }
+
+        private async void MarkUnreadButton_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.SetMessagesReadAsync(SelectedEmails(), read: false);
+        }
+
+        /// <summary>移动前先列出该账号真实服务器文件夹；跨账号多选时分账号分别选择目标，避免把 QQ 的文件夹名发到 Gmail。</summary>
+        private async void MoveButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = SelectedEmails();
+            if (selected.Count == 0)
+            {
+                ViewModel.StatusMessage = "请先选择要移动的邮件";
+                return;
+            }
+            foreach (var accountGroup in selected.GroupBy(x => x.AccountId))
+            {
+                List<Core.Imap.RemoteMailboxInfo> folders;
                 try
                 {
-                    using (var db = new Data.DatabaseContext())
-                    {
-                        // 标记为已读 (软删除) 或直接删除记录
-                        // 这里我们选择直接删除记录
-                        // await db.DeleteEmailAsync(email.Id); // 需要实现 DeleteEmailAsync
-                    }
-
-                    var account = ViewModel.Accounts.FirstOrDefault(a => a.Id == email.AccountId);
-                    if (account != null)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] 准备连接 IMAP 服务器删除邮件: Account={account.Email}");
-                        using (var imap = new Services.ImapService(account))
-                        {
-                            await imap.ConnectAsync(account);
-                            await imap.DeleteMessageAsync(email.Mailbox, email.Id);
-                            System.Diagnostics.Debug.WriteLine($"[MailPage] ✓ 邮件删除成功: ID={email.Id}");
-                        }
-                    }
-                    else
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] ⚠ 找不到邮件所属账号，跳过 IMAP 删除");
-                    }
+                    folders = (await ViewModel.GetMailboxesAsync(accountGroup.Key)).ToList();
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 删除失败: {ex.GetType().Name}");
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 错误消息: {ex.Message}");
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 堆栈跟踪: {ex.StackTrace}");
-                    if (ex.InnerException != null)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] 内部异常: {ex.InnerException.Message}");
-                    }
+                    ViewModel.StatusMessage = $"读取文件夹列表失败：{ex.Message}";
+                    return;
                 }
+                if (folders.Count == 0)
+                {
+                    ViewModel.StatusMessage = "服务器没有返回可移动的文件夹";
+                    return;
+                }
+
+                var list = new ListView
+                {
+                    ItemsSource = folders.Select(f => f.Name).ToList(),
+                    SelectionMode = ListViewSelectionMode.Single,
+                    MaxHeight = 360,
+                };
+                var dialog = new ContentDialog
+                {
+                    Title = accountGroup.Count() == selected.Count ? "移动到文件夹" : $"移动 {accountGroup.Count()} 封邮件到文件夹",
+                    Content = list,
+                    PrimaryButtonText = "移动",
+                    CloseButtonText = "取消",
+                    XamlRoot = this.XamlRoot,
+                };
+                dialog.PrimaryButtonClick += (s, args) =>
+                {
+                    if (list.SelectedItem == null) args.Cancel = true;
+                };
+                var choice = await dialog.ShowAsync();
+                if (choice != ContentDialogResult.Primary || list.SelectedItem is not string destination) return;
+                await ViewModel.MoveMessagesAsync(accountGroup.ToList(), destination);
             }
         }
 
@@ -598,62 +659,7 @@ namespace KeeprawMail.Views
         private async void StarButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.DataContext is EmailMessage email)
-            {
-                bool isStarred = !email.IsStarred; // 切换状态
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 开始切换星标: Subject={email.Subject}, ID={email.Id}, NewState={isStarred}");
-                
-                email.IsStarred = isStarred; // 更新 UI 模型
-
-                try
-                {
-                    // 1. 更新数据库
-                    using (var db = new Data.DatabaseContext())
-                    {
-                        await db.UpdateEmailStarredStatusAsync(email.Id, isStarred);
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] ✓ 数据库更新成功: ID={email.Id}, IsStarred={isStarred}");
-                    }
-
-                    // 2. 更新 IMAP：按邮件所属账号连接（搜索结果可能来自非当前选中的账号，不能用 SelectedAccount）
-                    var account = ViewModel.Accounts.FirstOrDefault(a => a.Id == email.AccountId);
-                    if (account != null)
-                    {
-                        // 这是一个异步操作，但不阻塞 UI
-                        _ = System.Threading.Tasks.Task.Run(async () =>
-                        {
-                            try
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MailPage] 准备连接 IMAP 服务器同步星标: Account={account.Email}");
-                                using (var imap = new Services.ImapService(account))
-                                {
-                                    await imap.ConnectAsync(account);
-                                    await imap.ToggleFlagAsync(email.Mailbox, email.Id, isStarred);
-                                    System.Diagnostics.Debug.WriteLine($"[MailPage] ✓ 星标同步成功: ID={email.Id}");
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 星标同步失败: {ex.GetType().Name}");
-                                System.Diagnostics.Debug.WriteLine($"[MailPage] 错误消息: {ex.Message}");
-                                System.Diagnostics.Debug.WriteLine($"[MailPage] 堆栈跟踪: {ex.StackTrace}");
-                                if (ex.InnerException != null)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MailPage] 内部异常: {ex.InnerException.Message}");
-                                }
-                            }
-                        });
-                    }
-                    else
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] ⚠ 找不到邮件所属账号，跳过 IMAP 星标同步");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 星标本地更新失败: {ex.GetType().Name}");
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 错误消息: {ex.Message}");
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 堆栈跟踪: {ex.StackTrace}");
-                }
-            }
+                await ViewModel.SetMessagesStarredAsync(new List<EmailMessage> { email }, !email.IsStarred);
         }
 
         /// <summary>

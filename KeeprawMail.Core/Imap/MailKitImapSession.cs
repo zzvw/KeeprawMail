@@ -7,8 +7,8 @@ namespace KeeprawMail.Core.Imap;
 /// <summary>
 /// <see cref="IImapMailSession"/> 的 MailKit 4.18.1 实现。传入的 <see cref="ImapClient"/> 必须已经通过
 /// 统一的代理解析与 TokenManager 完成连接和认证（本类不做任何网络配置，因此不会绕过代理）。
-/// 同步只取元数据；完整邮件用 BODY.PEEK[] 原样下载，绝不改变服务器上的 \Seen。
-/// 文件夹一律以只读（EXAMINE）打开。
+/// 同步只取元数据；完整邮件用 BODY.PEEK[] 原样下载，不因阅读或下载改变服务器上的 \Seen。
+/// 同步读取用只读模式打开文件夹；用户明确执行的邮件写操作才改用读写模式。
 /// </summary>
 public sealed class MailKitImapSession : IImapMailSession
 {
@@ -40,6 +40,7 @@ public sealed class MailKitImapSession : IImapMailSession
 
     public bool SupportsCondStore => _client.Capabilities.HasFlag(ImapCapabilities.CondStore);
     public bool SupportsQResync { get; }
+    public bool SupportsUidPlus => _client.Capabilities.HasFlag(ImapCapabilities.UidPlus);
 
     public async Task<MailboxSnapshot> OpenMailboxAsync(string mailboxName, CancellationToken ct)
     {
@@ -145,15 +146,113 @@ public sealed class MailKitImapSession : IImapMailSession
         }
     }
 
-    private async Task<IMailFolder> OpenFolderAsync(string mailboxName, CancellationToken ct)
+    public async Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct)
     {
-        if (_folder != null && _folder.IsOpen && string.Equals(_folder.FullName, mailboxName, StringComparison.Ordinal))
-            return _folder;
+        var namespaces = _client.PersonalNamespaces.Count > 0
+            ? _client.PersonalNamespaces.ToList()
+            : new List<FolderNamespace> { new('/', "") };
+        var byName = new Dictionary<string, RemoteMailboxInfo>(StringComparer.Ordinal);
+        foreach (var ns in namespaces)
+        {
+            var folders = await _client.GetFoldersAsync(ns, false, ct).ConfigureAwait(false);
+            foreach (var folder in folders)
+            {
+                if (folder.Attributes.HasFlag(FolderAttributes.NoSelect)) continue;
+                byName[folder.FullName] = new RemoteMailboxInfo(folder.FullName, InferRole(folder));
+            }
+        }
+        if (!byName.ContainsKey(_client.Inbox.FullName))
+            byName[_client.Inbox.FullName] = new RemoteMailboxInfo(_client.Inbox.FullName, RemoteMailboxRole.Inbox);
+        return byName.Values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
-        IMailFolder folder = mailboxName.Equals("INBOX", StringComparison.OrdinalIgnoreCase) || mailboxName.Equals("Inbox", StringComparison.Ordinal)
+    private static RemoteMailboxRole InferRole(IMailFolder folder)
+    {
+        var attrs = folder.Attributes;
+        if (attrs.HasFlag(FolderAttributes.Inbox) || folder.FullName.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Inbox;
+        if (attrs.HasFlag(FolderAttributes.Trash) || IsNamedFolder(folder.FullName, "Trash", "Deleted", "Deleted Items", "Deleted Messages", "[Gmail]/Trash", "已删除")) return RemoteMailboxRole.Trash;
+        if (attrs.HasFlag(FolderAttributes.Archive) || IsNamedFolder(folder.FullName, "Archive", "[Gmail]/All Mail", "All Mail", "归档")) return RemoteMailboxRole.Archive;
+        return RemoteMailboxRole.None;
+    }
+
+    private static bool IsNamedFolder(string fullName, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (fullName.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+            var leaf = fullName.Split('/').LastOrDefault() ?? fullName;
+            if (leaf.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static List<UniqueId> UniqueIds(IReadOnlyList<uint> uids) =>
+        uids.Distinct().OrderBy(u => u).Select(u => new UniqueId(u)).ToList();
+
+    public async Task SetSeenAsync(string mailboxName, IReadOnlyList<uint> uids, bool seen, CancellationToken ct)
+    {
+        var ids = UniqueIds(uids);
+        if (ids.Count == 0) return;
+        var folder = await OpenFolderAsync(mailboxName, ct, FolderAccess.ReadWrite).ConfigureAwait(false);
+        if (seen) await folder.AddFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
+        else await folder.RemoveFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
+    }
+
+    public async Task SetFlaggedAsync(string mailboxName, IReadOnlyList<uint> uids, bool flagged, CancellationToken ct)
+    {
+        var ids = UniqueIds(uids);
+        if (ids.Count == 0) return;
+        var folder = await OpenFolderAsync(mailboxName, ct, FolderAccess.ReadWrite).ConfigureAwait(false);
+        if (flagged) await folder.AddFlagsAsync(ids, MessageFlags.Flagged, true, ct).ConfigureAwait(false);
+        else await folder.RemoveFlagsAsync(ids, MessageFlags.Flagged, true, ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<UidMapping>> MoveMessagesAsync(string sourceMailbox, IReadOnlyList<uint> uids, string destinationMailbox, CancellationToken ct)
+    {
+        var ids = UniqueIds(uids);
+        if (ids.Count == 0) return Array.Empty<UidMapping>();
+        if (!SupportsUidPlus)
+            throw new NotSupportedException("服务器不支持 UIDPLUS，移动后无法可靠更新本地 UID 索引。");
+        var source = await OpenFolderAsync(sourceMailbox, ct, FolderAccess.ReadWrite).ConfigureAwait(false);
+        var destination = await GetFolderAsync(destinationMailbox, ct).ConfigureAwait(false);
+        var map = await source.MoveToAsync(ids, destination, ct).ConfigureAwait(false);
+        var result = new List<UidMapping>(ids.Count);
+        foreach (var id in ids)
+        {
+            if (!map.TryGetValue(id, out var destinationId))
+                throw new IOException("服务器移动命令成功，但没有返回完整的 COPYUID 映射，无法安全更新本地索引。");
+            result.Add(new UidMapping(id.Id, destinationId.Id));
+        }
+        return result;
+    }
+
+    public async Task PermanentlyDeleteMessagesAsync(string mailboxName, IReadOnlyList<uint> uids, CancellationToken ct)
+    {
+        var ids = UniqueIds(uids);
+        if (ids.Count == 0) return;
+        if (!SupportsUidPlus)
+            throw new NotSupportedException("服务器不支持 UIDPLUS，不能只对指定邮件执行 UID EXPUNGE；为避免误删其它邮件，已停止永久删除。");
+        var folder = await OpenFolderAsync(mailboxName, ct, FolderAccess.ReadWrite).ConfigureAwait(false);
+        await folder.AddFlagsAsync(ids, MessageFlags.Deleted, true, ct).ConfigureAwait(false);
+        await folder.ExpungeAsync(ids, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IMailFolder> GetFolderAsync(string mailboxName, CancellationToken ct)
+    {
+        return mailboxName.Equals("INBOX", StringComparison.OrdinalIgnoreCase) || mailboxName.Equals("Inbox", StringComparison.Ordinal)
             ? _client.Inbox
             : await _client.GetFolderAsync(mailboxName, ct).ConfigureAwait(false);
-        await folder.OpenAsync(FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IMailFolder> OpenFolderAsync(string mailboxName, CancellationToken ct, FolderAccess access = FolderAccess.ReadOnly)
+    {
+        if (_folder != null && _folder.IsOpen && string.Equals(_folder.FullName, mailboxName, StringComparison.Ordinal)
+            && (_folder.Access == FolderAccess.ReadWrite || _folder.Access == access))
+            return _folder;
+
+        IMailFolder folder = await GetFolderAsync(mailboxName, ct).ConfigureAwait(false);
+        if (!folder.IsOpen || folder.Access != access)
+            await folder.OpenAsync(access, ct).ConfigureAwait(false);
         _folder = folder;
         return folder;
     }

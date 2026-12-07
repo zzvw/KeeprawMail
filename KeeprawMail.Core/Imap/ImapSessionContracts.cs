@@ -25,6 +25,21 @@ public sealed record FlagFetchResult(IReadOnlyList<RemoteFlags> Flags, IReadOnly
 /// <summary>服务器上找不到该 UID（已被删除 / 移动）。</summary>
 public sealed class RemoteMessageNotFoundException(string message) : Exception(message);
 
+/// <summary>服务器文件夹的角色。服务器没有 SPECIAL-USE 标记时按常见名称识别。</summary>
+public enum RemoteMailboxRole
+{
+    None = 0,
+    Inbox = 1,
+    Trash = 2,
+    Archive = 3,
+}
+
+/// <summary>服务器文件夹发现结果。</summary>
+public sealed record RemoteMailboxInfo(string Name, RemoteMailboxRole Role);
+
+/// <summary>UID MOVE/COPY 后，源 UID 与目标 UID 的对应关系。</summary>
+public sealed record UidMapping(uint SourceUid, uint DestinationUid);
+
 /// <summary>
 /// 已连接、已认证的 IMAP 会话中同步引擎与完整下载器所需的最小操作集合。
 /// 真实实现是 <see cref="MailKitImapSession"/>（MailKit 4.18.1）；测试用可计数的假实现替换。
@@ -61,4 +76,22 @@ public interface IImapMailSession : IAsyncDisposable
     /// 找不到 UID 时抛出 <see cref="RemoteMessageNotFoundException"/>。
     /// </summary>
     Task FetchRawMessageAsync(string mailboxName, uint uid, Stream output, CancellationToken ct);
+
+    /// <summary>服务器支持 UIDPLUS；移动 / 永久删除必须有它才能可靠维护本地 UID 索引并只清除指定 UID。</summary>
+    bool SupportsUidPlus { get; }
+
+    /// <summary>发现服务器文件夹及废纸篓 / 归档角色；用于邮件操作，不影响同步只读路径。</summary>
+    Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct);
+
+    /// <summary>在同一个读写文件夹会话中用一条 UID STORE 批量设置 \Seen。</summary>
+    Task SetSeenAsync(string mailboxName, IReadOnlyList<uint> uids, bool seen, CancellationToken ct);
+
+    /// <summary>在同一个读写文件夹会话中用一条 UID STORE 批量设置 \Flagged。</summary>
+    Task SetFlaggedAsync(string mailboxName, IReadOnlyList<uint> uids, bool flagged, CancellationToken ct);
+
+    /// <summary>在同一个读写文件夹会话中用一条 UID MOVE（或服务器等价命令）批量移动邮件，返回 COPYUID 映射。</summary>
+    Task<IReadOnlyList<UidMapping>> MoveMessagesAsync(string sourceMailbox, IReadOnlyList<uint> uids, string destinationMailbox, CancellationToken ct);
+
+    /// <summary>永久删除指定 UID：批量加 \Deleted 后用 UID EXPUNGE 只清除这些 UID，不使用可能影响其它邮件的全文件夹 EXPUNGE。</summary>
+    Task PermanentlyDeleteMessagesAsync(string mailboxName, IReadOnlyList<uint> uids, CancellationToken ct);
 }
