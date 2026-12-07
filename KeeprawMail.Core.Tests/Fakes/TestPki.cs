@@ -33,7 +33,9 @@ public sealed class TestPki : IDisposable
 
     public TestPki()
     {
-        var req = new CertificateRequest("CN=KeeprawMail Test Root CA", _caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        // 每个 PKI 的根证书必须有不同的 Subject：OpenSSL 在 Linux 上按 Issuer 名查找候选根，
+        // 同名根会让链构建结果依赖平台 / 进程内其它测试；CRL 缓存文件名也包含 Issuer 名哈希。
+        var req = new CertificateRequest($"CN=KeeprawMail Test Root CA {Guid.NewGuid():N}", _caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
