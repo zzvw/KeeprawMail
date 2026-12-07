@@ -161,7 +161,8 @@ public class TlsMailEndToEndTests : IDisposable
 
     private sealed record ChainObservation(bool Built, X509ChainStatusFlags[] Statuses);
 
-    private async Task<ChainObservation?> ConnectImapAsync(string host, TestPki trustPki, X509Certificate2 serverCert)
+    private async Task<ChainObservation?> ConnectImapAsync(string host, TestPki trustPki, X509Certificate2 serverCert,
+        X509RevocationMode revocationMode = X509RevocationMode.Online)
     {
         ChainObservation? observed = null;
         await using var server = new TlsMailServer(MailProtocol.Imap, TlsMode.Implicit, serverCert, "x");
@@ -172,6 +173,7 @@ public class TlsMailEndToEndTests : IDisposable
             new TlsValidationOptions
             {
                 CustomRoots = trustPki.Roots,
+                RevocationMode = revocationMode,
                 RevocationUrlTimeout = TimeSpan.FromSeconds(15),
                 ChainObserver = (built, statuses) => observed = new ChainObservation(built, statuses.ToArray()),
             });
@@ -220,12 +222,14 @@ public class TlsMailEndToEndTests : IDisposable
     {
         using var otherPki = new TestPki();
         using var cert = otherPki.IssueServer(["imap.test"]);
-        var ex = await Assert.ThrowsAsync<SslHandshakeObserved>(() => ConnectImapAsync("imap.test", _pki, cert));
+        // 这个场景只验证“根不受信任必须拒绝”，不验证吊销；关闭吊销检查，
+        // 避免无关的 CRL 下载 / 缓存行为影响链构建。根证书 Subject 已由 TestPki 保证唯一。
+        var ex = await Assert.ThrowsAsync<SslHandshakeObserved>(() =>
+            ConnectImapAsync("imap.test", _pki, cert, X509RevocationMode.NoCheck));
+        Assert.NotNull(ex.Observation);
         Assert.False(ex.Observation!.Built);
-        // 两个测试 PKI 的根证书同名：Linux 报 UntrustedRoot/PartialChain，Windows CryptoAPI 会按名称匹配到受信任根、
-        // 再因密钥不符报 NotSignatureValid。三者都表示链无法连到受信任根，都必须拒绝。
         Assert.Contains(ex.Observation.Statuses, s => (s & (X509ChainStatusFlags.UntrustedRoot
-            | X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.NotSignatureValid)) != 0);
+            | X509ChainStatusFlags.PartialChain)) != 0);
     }
 
     [Fact]
