@@ -6,38 +6,40 @@ namespace KeeprawMail.Core.Search;
 /// <summary>搜索词作用的字段（白名单；字段名绝不来自用户输入）。</summary>
 public enum MailSearchField
 {
-    /// <summary>主题、发件人姓名、发件人邮箱、摘要。</summary>
+    /// <summary>主题、发件人、收件人、抄送、完整正文、附件文件名。</summary>
     All = 0,
     /// <summary>subject:，只搜主题。</summary>
     Subject = 1,
     /// <summary>from:，发件人姓名与发件人邮箱。</summary>
     From = 2,
+    /// <summary>to:，收件人姓名与邮箱。</summary>
+    To = 3,
+    /// <summary>cc:，抄送姓名与邮箱。</summary>
+    Cc = 4,
+    /// <summary>filename:，附件文件名。</summary>
+    Filename = 5,
 }
 
-/// <summary>
-/// 一个搜索词。
-/// <see cref="UsesSubstring"/> 为 true（含中日韩字符）时按子串匹配（LIKE，见 <see cref="MailSearchQuery"/> 的说明），
-/// 否则使用 FTS5 MATCH（普通词补充 LIKE 子串兜底，引号短语按完整短语匹配）。
-/// </summary>
-public sealed record MailSearchTerm(MailSearchField Field, string Text, bool IsPhrase)
+/// <summary>不是文本词的搜索条件。</summary>
+public enum MailSearchFilterKind
 {
-    public bool UsesSubstring => MailSearchQuery.ContainsCjk(Text);
+    HasAttachment = 0,
+    Before = 1,
+    After = 2,
+    InMailbox = 3,
 }
 
+public sealed record MailSearchTerm(MailSearchField Field, string Text, bool IsPhrase);
+public sealed record MailSearchFilter(MailSearchFilterKind Kind, string Value);
+
 /// <summary>
-/// 最小、可维护的本地搜索语法：
-/// <list type="bullet">
-/// <item><c>invoice</c>：所有可索引字段（Subject / SenderName / SenderAddress / Snippet），按词前缀匹配（invoice 也匹配 invoices）；</item>
-/// <item><c>invoice payment</c>：多个词之间是 AND，全部匹配；</item>
-/// <item><c>"flight confirmation"</c>：带空格的引号短语，按完整短语匹配（不做前缀扩展）；</item>
-/// <item><c>subject:invoice</c>、<c>subject:"月度 账单"</c>：只搜主题；</item>
-/// <item><c>from:amazon</c>、<c>from:noreply@amazon.com</c>：搜发件人姓名与邮箱。</item>
-/// </list>
-/// 其它 <c>xxx:yyy</c> 不是字段过滤，按普通文字处理；没有 OR / NOT / 括号等运算符，用户输入里的 AND、OR、NOT、*、^、括号、冒号都只是普通文字。
+/// 本地搜索语法：普通词 AND；引号短语按顺序匹配；subject:/from:/to:/cc:/filename: 限定字段；
+/// has:attachment、before:yyyy-mm-dd、after:yyyy-mm-dd、in:文件夹 是结构化条件。
+/// 用户输入里的 AND、OR、NOT、*、^、括号都只是普通文字，没有 OR / NOT / 括号运算符。
 ///
-/// 中文：SQLite FTS5 默认的 unicode61 分词器把连续的中文（无空格）当作一个词，“发票”无法匹配“您的发票已开具”。
-/// 因此含中日韩字符的词按子串匹配（参数化 LIKE，'%' / '_' / '\' 已转义），只扫描 Emails 的四个可搜索列（都是短文本，摘要 ≤ 200 字）；
-/// 同一查询中的普通英文词使用 FTS5 MATCH OR LIKE，避免中文紧连导致漏搜。这样不需要修改数据库结构，也不需要重建索引。
+/// 中文、日文假名、谚文等连续 CJK 文字在索引和查询两端都切成重叠两字词并按短语匹配
+/// （“电子发票”→“电子 子发 发票”）；单个 CJK 字用前缀匹配。这样不使用 LIKE 扫描完整正文，
+/// 也不需要加载原生分词扩展。
 ///
 /// 所有输入都只作为参数绑定：FTS5 表达式由本类按固定格式生成（每个词都是双引号字符串，内部的双引号成对转义），列名来自白名单。
 /// </summary>
@@ -53,27 +55,28 @@ public sealed class MailSearchQuery
     {
         ["subject"] = MailSearchField.Subject,
         ["from"] = MailSearchField.From,
+        ["to"] = MailSearchField.To,
+        ["cc"] = MailSearchField.Cc,
+        ["filename"] = MailSearchField.Filename,
     };
 
     public string RawText { get; }
     public IReadOnlyList<MailSearchTerm> Terms { get; }
+    public IReadOnlyList<MailSearchFilter> Filters { get; }
 
-    private MailSearchQuery(string raw, IReadOnlyList<MailSearchTerm> terms)
+    private MailSearchQuery(string raw, IReadOnlyList<MailSearchTerm> terms, IReadOnlyList<MailSearchFilter> filters)
     {
         RawText = raw;
         Terms = terms;
+        Filters = filters;
     }
 
-    /// <summary>需要 FTS5 MATCH 的词（不含中日韩字符）。</summary>
-    public IEnumerable<MailSearchTerm> FtsTerms => Terms.Where(t => !t.UsesSubstring);
+    public IEnumerable<MailSearchTerm> FtsTerms => Terms;
 
-    /// <summary>按子串匹配的词（含中日韩字符）。</summary>
-    public IEnumerable<MailSearchTerm> SubstringTerms => Terms.Where(t => t.UsesSubstring);
+    /// <summary>兼容旧调用方；v7 后所有文本词都走 FTS，不再有 LIKE 子串词。</summary>
+    public IEnumerable<MailSearchTerm> SubstringTerms => Enumerable.Empty<MailSearchTerm>();
 
-    /// <summary>
-    /// 解析用户输入。空白输入返回 false 且 <paramref name="error"/> 为 null（调用方据此回到收件箱）；
-    /// 无法搜索的输入返回 false 和一句可直接显示给用户的提示。不会抛出异常。
-    /// </summary>
+    /// <summary>解析用户输入。空白输入返回 false 且 <paramref name="error"/> 为 null（调用方据此回到收件箱）。</summary>
     public static bool TryParse(string? input, out MailSearchQuery? query, out string? error)
     {
         query = null;
@@ -88,38 +91,62 @@ public sealed class MailSearchQuery
         }
 
         var terms = new List<MailSearchTerm>();
+        var filters = new List<MailSearchFilter>();
         var i = 0;
         while (i < raw.Length)
         {
             if (char.IsWhiteSpace(raw[i])) { i++; continue; }
 
             var field = MailSearchField.All;
-            // field:value（field 必须在白名单中，value 不为空）
             var colon = FindFieldColon(raw, i);
-            if (colon > i && FieldNames.TryGetValue(raw[i..colon], out var f) && colon + 1 < raw.Length && !char.IsWhiteSpace(raw[colon + 1]))
+            var fieldName = colon > i ? raw[i..colon] : "";
+            if (colon > i && colon + 1 < raw.Length && !char.IsWhiteSpace(raw[colon + 1]))
             {
-                field = f;
-                i = colon + 1;
+                if (FieldNames.TryGetValue(fieldName, out var f))
+                {
+                    field = f;
+                    i = colon + 1;
+                }
+                else if (fieldName.Equals("has", StringComparison.OrdinalIgnoreCase))
+                {
+                    i = colon + 1;
+                    var value = ReadBareToken(raw, ref i);
+                    if (!value.Equals("attachment", StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "has: 目前只支持 has:attachment。";
+                        return false;
+                    }
+                    filters.Add(new MailSearchFilter(MailSearchFilterKind.HasAttachment, "attachment"));
+                    continue;
+                }
+                else if (fieldName.Equals("before", StringComparison.OrdinalIgnoreCase) || fieldName.Equals("after", StringComparison.OrdinalIgnoreCase))
+                {
+                    var kind = fieldName.Equals("before", StringComparison.OrdinalIgnoreCase) ? MailSearchFilterKind.Before : MailSearchFilterKind.After;
+                    i = colon + 1;
+                    var value = ReadBareToken(raw, ref i);
+                    if (!DateOnly.TryParseExact(value, new[] { "yyyy-MM-dd", "yyyy/MM/dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                    {
+                        error = $"{fieldName}: 日期格式应为 yyyy-MM-dd，例如 {fieldName}:2026-01-31。";
+                        return false;
+                    }
+                    filters.Add(new MailSearchFilter(kind, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                else if (fieldName.Equals("in", StringComparison.OrdinalIgnoreCase))
+                {
+                    i = colon + 1;
+                    var value = ReadValue(raw, ref i).text;
+                    if (string.IsNullOrWhiteSpace(value))
+                    {
+                        error = "in: 后面请写文件夹名。";
+                        return false;
+                    }
+                    filters.Add(new MailSearchFilter(MailSearchFilterKind.InMailbox, NormalizeSpaces(value)));
+                    continue;
+                }
             }
 
-            string text;
-            bool phrase;
-            if (raw[i] == '"')
-            {
-                var end = raw.IndexOf('"', i + 1);
-                // 缺少结束引号：把剩余部分当作短语（宽容处理，不报错）
-                text = end < 0 ? raw[(i + 1)..] : raw[(i + 1)..end];
-                i = end < 0 ? raw.Length : end + 1;
-                phrase = true;
-            }
-            else
-            {
-                var start = i;
-                while (i < raw.Length && !char.IsWhiteSpace(raw[i]) && raw[i] != '"') i++;
-                text = raw[start..i];
-                phrase = false;
-            }
-
+            var (text, phrase) = ReadValue(raw, ref i);
             text = NormalizeSpaces(text);
             if (!HasSearchableChar(text)) continue; // 只有标点 / 符号的词无法匹配任何内容，忽略
             terms.Add(new MailSearchTerm(field, text, phrase));
@@ -130,13 +157,42 @@ public sealed class MailSearchQuery
             }
         }
 
-        if (terms.Count == 0)
+        if (terms.Count == 0 && filters.Count == 0)
         {
             error = "请输入至少一个文字、字母或数字再搜索。";
             return false;
         }
-        query = new MailSearchQuery(raw, terms);
+        query = new MailSearchQuery(raw, terms, filters);
         return true;
+    }
+
+    private static string ReadBareToken(string raw, ref int i)
+    {
+        var start = i;
+        while (i < raw.Length && !char.IsWhiteSpace(raw[i]) && raw[i] != '"') i++;
+        return raw[start..i];
+    }
+
+    private static (string text, bool phrase) ReadValue(string raw, ref int i)
+    {
+        string text;
+        bool phrase;
+        if (raw[i] == '"')
+        {
+            var end = raw.IndexOf('"', i + 1);
+            // 缺少结束引号：把剩余部分当作短语（宽容处理，不报错）
+            text = end < 0 ? raw[(i + 1)..] : raw[(i + 1)..end];
+            i = end < 0 ? raw.Length : end + 1;
+            phrase = true;
+        }
+        else
+        {
+            var start = i;
+            while (i < raw.Length && !char.IsWhiteSpace(raw[i]) && raw[i] != '"') i++;
+            text = raw[start..i];
+            phrase = false;
+        }
+        return (text, phrase);
     }
 
     /// <summary>token 内第一个冒号的位置（遇到空白或引号前）；没有返回 -1。</summary>
@@ -179,33 +235,37 @@ public sealed class MailSearchQuery
     }
 
     /// <summary>
-    /// 生成 FTS5 MATCH 表达式（作为参数绑定，不拼进 SQL）。没有 FTS 词时返回 null。
-    /// 每个词都是 FTS5 字符串（双引号包裹、内部双引号写成两个），因此 AND / OR / NOT / NEAR / * / ^ / : / 括号都不会被当作运算符；
-    /// 字符串由 unicode61 分词器分词，例如 noreply@amazon.com 成为短语 noreply amazon com。
-    /// 普通词加 * 做前缀匹配；引号短语不加。列过滤只使用白名单中的列名。
+    /// 生成 FTS5 MATCH 表达式（作为参数绑定，不拼进 SQL）。没有文本词时返回 null。
+    /// 每个词都是 FTS5 字符串（双引号包裹、内部双引号写成两个），因此 AND / OR / NOT / NEAR / * / ^ / : / 括号都不会被当作运算符。
+    /// CJK 先按 <see cref="SearchTextNormalizer"/> 切词；英文普通词保留原来的前缀匹配。
     /// </summary>
     public string? BuildFtsMatchExpression()
     {
         var parts = new List<string>();
-        foreach (var t in FtsTerms)
-        {
-            parts.Add(BuildFtsTermExpression(t));
-        }
+        foreach (var t in Terms) parts.Add(BuildFtsTermExpression(t));
         return parts.Count == 0 ? null : string.Join(" AND ", parts);
     }
 
     internal static string BuildFtsTermExpression(MailSearchTerm term)
     {
-        var literal = "\"" + term.Text.Replace("\"", "\"\"") + "\"" + (term.IsPhrase ? "" : "*");
+        var normalized = SearchTextNormalizer.ToQueryText(term.Text);
+        var literal = "\"" + normalized.Replace("\"", "\"\"") + "\"";
+        var lastToken = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        var endsWithSingleCjkToken = lastToken != null && ContainsCjk(lastToken) && IsSingleRune(lastToken);
+        var prefix = !term.IsPhrase && (!ContainsCjk(term.Text) || endsWithSingleCjkToken);
+        if (prefix) literal += "*";
         return term.Field switch
         {
-            MailSearchField.Subject => "Subject : " + literal,
-            MailSearchField.From => "{SenderName SenderAddress} : " + literal,
+            MailSearchField.Subject => "SubjectIndex : " + literal,
+            MailSearchField.From => "{SenderIndex} : " + literal,
+            MailSearchField.To => "RecipientIndex : " + literal,
+            MailSearchField.Cc => "CcIndex : " + literal,
+            MailSearchField.Filename => "AttachmentIndex : " + literal,
             _ => literal,
         };
     }
 
-    /// <summary>LIKE 模式（参数值）：转义 \ % _，前后加 %。配合 <c>ESCAPE '\'</c> 使用。</summary>
+    /// <summary>LIKE 模式（保留给旧索引兼容测试与界面之外的短文本兜底）：转义 \ % _，前后加 %。</summary>
     public static string ToLikePattern(string text)
     {
         var sb = new StringBuilder(text.Length + 4);
@@ -219,28 +279,29 @@ public sealed class MailSearchQuery
         return sb.ToString();
     }
 
-    /// <summary>是否含中日韩（无空格分词）文字：CJK 统一汉字及扩展、兼容汉字、假名、谚文。</summary>
-    public static bool ContainsCjk(string s)
+    private static bool IsSingleRune(string text)
     {
-        for (var i = 0; i < s.Length; i++)
+        var count = 0;
+        foreach (var rune in text.EnumerateRunes())
         {
-            int cp;
-            if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
-            {
-                cp = char.ConvertToUtf32(s[i], s[i + 1]);
-                i++;
-            }
-            else cp = s[i];
-
-            if (cp is >= 0x3040 and <= 0x30FF        // 平假名、片假名
-                or >= 0x3400 and <= 0x4DBF          // 扩展 A
-                or >= 0x4E00 and <= 0x9FFF          // 基本汉字
-                or >= 0xAC00 and <= 0xD7AF          // 谚文音节
-                or >= 0xF900 and <= 0xFAFF          // 兼容汉字
-                or >= 0x20000 and <= 0x3134F)       // 扩展 B–G
-                return true;
+            count++;
+            if (count > 1) return false;
         }
-        return false;
+        return count == 1;
+    }
+
+    /// <summary>是否含中日韩（无空格分词）文字：CJK 统一汉字及扩展、兼容汉字、假名、谚文。</summary>
+    public static bool ContainsCjk(string s) => s.EnumerateRunes().Any(IsCjk);
+
+    public static bool IsCjk(Rune rune)
+    {
+        var cp = rune.Value;
+        return cp is >= 0x3040 and <= 0x30FF        // 平假名、片假名
+            or >= 0x3400 and <= 0x4DBF              // 扩展 A
+            or >= 0x4E00 and <= 0x9FFF              // 基本汉字
+            or >= 0xAC00 and <= 0xD7AF              // 谚文音节
+            or >= 0xF900 and <= 0xFAFF              // 兼容汉字
+            or >= 0x20000 and <= 0x3134F;           // 扩展 B–G
     }
 
     public override string ToString() => string.Join(" ", Terms.Select(t =>

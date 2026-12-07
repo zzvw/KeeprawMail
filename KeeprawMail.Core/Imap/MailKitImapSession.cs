@@ -89,6 +89,8 @@ public sealed class MailKitImapSession : IImapMailSession
                 item.Flags is { } g && g.HasFlag(MessageFlags.Flagged))
             {
                 Size = item.Size.HasValue ? (long)item.Size.Value : 0,
+                Recipients = AddressListFormatter.Flatten(item.Envelope.To),
+                Cc = AddressListFormatter.Flatten(item.Envelope.Cc),
             });
         }
         return list;

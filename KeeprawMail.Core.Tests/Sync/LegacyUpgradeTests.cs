@@ -1,3 +1,4 @@
+using KeeprawMail.Core.Search;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
 using Microsoft.Data.Sqlite;
@@ -73,8 +74,8 @@ public class LegacyUpgradeTests : IDisposable
         await _db.Repo.EnsureSchemaAsync();
         await _db.Repo.EnsureSchemaAsync(); // 迁移可重复执行
 
-        Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（PR3 起为 5：v4 预览状态 + v5 预览算法版本 / 诊断）
-        Assert.Equal(6, MailStoreSchema.SchemaVersion);
+        Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（v7：完整正文搜索索引）
+        Assert.Equal(7, MailStoreSchema.SchemaVersion);
         Assert.Equal(5, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM Accounts"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState"));
@@ -88,6 +89,7 @@ public class LegacyUpgradeTests : IDisposable
             Assert.True(File.Exists(paths[uid]));       // 迁移不删除用户已有文件
         }
         Assert.Null(rows.Single(r => r.Id == "weird-id").ImapUid);
+        await new MailSearchIndexer(_db.Cs).ProcessPendingAsync();
         Assert.Single(await _db.Emails.SearchIdsAsync("legacysnippet3"));
         await _db.Emails.IntegrityCheckAsync();
     }

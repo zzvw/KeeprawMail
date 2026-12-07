@@ -27,13 +27,13 @@ public class LocalMailSearchTests : IAsyncLifetime
     private int _uid;
 
     private StoredEmail Mail(string account, string mailbox, string subject, string snippet = "", string senderName = "Sender",
-        string senderAddress = "sender@example.test", DateTimeOffset? date = null, uint? uid = null)
+        string senderAddress = "sender@example.test", DateTimeOffset? date = null, uint? uid = null, string recipients = "", string cc = "")
     {
         var u = uid ?? (uint)Interlocked.Increment(ref _uid);
         return new StoredEmail
         {
             Id = EmailIdentity.Build(account, mailbox, u), AccountId = account, Mailbox = mailbox, ImapUid = u,
-            Subject = subject, Snippet = snippet, SenderName = senderName, SenderAddress = senderAddress, Date = date ?? T0,
+            Subject = subject, Snippet = snippet, SenderName = senderName, SenderAddress = senderAddress, Recipients = recipients, Cc = cc, Date = date ?? T0,
         };
     }
 
@@ -42,6 +42,7 @@ public class LocalMailSearchTests : IAsyncLifetime
     private async Task<MailSearchPage> SearchAsync(string text, int limit = EmailStore.DefaultSearchPageSize, int offset = 0)
     {
         Assert.True(MailSearchQuery.TryParse(text, out var q, out var error), error);
+        await new MailSearchIndexer(_db.Cs).ProcessPendingAsync();
         return await _db.Emails.SearchAsync(q!, limit, offset);
     }
 
@@ -123,8 +124,7 @@ public class LocalMailSearchTests : IAsyncLifetime
             Mail("163", "INBOX", "购买iPhone订单确认", senderName: "Apple", date: T0.AddMinutes(4)),
             Mail("gmail", "INBOX", "Invoice", snippet: "english only", date: T0.AddMinutes(5)));
 
-        // 现有 unicode61 分词器把“您的电子发票已开具”整体当作一个词：如果走 FTS，下面的子串都搜不到
-        Assert.Empty(await _db.Emails.SearchIdsAsync("发票"));
+        // v7 后 CJK 写入索引前切成重叠两字词，下面的连续中文子串都走 FTS，不再 LIKE 扫正文。
         Assert.Equal(new[] { "您的电子发票已开具" }, await SubjectsAsync("发票"));
         Assert.Equal(new[] { "您的电子发票已开具" }, await SubjectsAsync("电子发票"));
         Assert.Equal(new[] { "您的电子发票已开具" }, await SubjectsAsync("发票 已开"));         // 多个中文词 AND
@@ -169,6 +169,7 @@ public class LocalMailSearchTests : IAsyncLifetime
     {
         await SaveAsync(Mail("qq", "INBOX", "购买iPhone成功", "电子发票已生成", "腾讯QQ邮箱团队"));
         Assert.True(MailSearchQuery.TryParse("iphone 发票", out var query, out _));
+        await new MailSearchIndexer(_db.Cs).ProcessPendingAsync();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _db.Emails.SearchAsync(query!, ct: cancelled.Token));
@@ -201,6 +202,24 @@ public class LocalMailSearchTests : IAsyncLifetime
         Assert.Equal(wanted.Id, Assert.Single((await SearchAsync("correctbodytoken")).Items).Id);
         Assert.All((await SearchAsync("identitytarget")).Items.Where(e => e.Id != wanted.Id),
             e => Assert.Empty(e.BodyLocalPath));
+    }
+
+    [Fact]
+    public async Task SyncMetadata_SavesRecipientsAndCc_ForSearch()
+    {
+        var mb = _server.Mailbox("INBOX");
+        var added = mb.Add("sync-addresses", m =>
+        {
+            m.Recipients = "张三 <zhangsan@example.test>";
+            m.Cc = "李四 <lisi@example.test>";
+        });
+        await SyncAsync("gmail", "INBOX");
+
+        var row = (await _db.MailboxAsync("gmail", "INBOX")).Single(x => x.ImapUid == added.Uid);
+        Assert.Equal("张三 <zhangsan@example.test>", row.Recipients);
+        Assert.Equal("李四 <lisi@example.test>", row.Cc);
+        Assert.Equal(new[] { "sync-addresses" }, await SubjectsAsync("to:张三"));
+        Assert.Equal(new[] { "sync-addresses" }, await SubjectsAsync("cc:lisi"));
     }
 
     [Fact]
@@ -239,8 +258,8 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         Assert.Equal(5, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails")); // 表仍在，数据未变
-        Assert.Equal(new[] { "满100%返现" }, await SubjectsAsync("100%返"));     // % 是普通字符
-        Assert.Equal(new[] { "测_试" }, await SubjectsAsync("测_试"));            // _ 是普通字符
+        Assert.Equal(new[] { "满100返现", "满100%返现" }, await SubjectsAsync("100%返")); // unicode61 把 % 当分隔符，两侧仍按顺序匹配
+        Assert.Equal(new[] { "测_试" }, await SubjectsAsync("测_试"));               // 中文中间的标点忽略；英文字母 a 不是标点，不能跨过去匹配
         Assert.Equal(new[] { "O'Brien's report" }, await SubjectsAsync("o'brien's"));
         await _db.Emails.IntegrityCheckAsync();
     }
@@ -429,8 +448,8 @@ public class LocalMailSearchTests : IAsyncLifetime
 
         // FTS 中匹配的 rowid 全部对应现存的 Emails 行（没有孤立索引条目）
         Assert.Equal(0, await _db.ScalarAsync(
-            "SELECT COUNT(*) FROM Emails_FTS WHERE Emails_FTS MATCH 'orphancheck' AND rowid NOT IN (SELECT rowid FROM Emails)"));
-        Assert.Equal(8, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails_FTS WHERE Emails_FTS MATCH 'orphancheck'"));
+            "SELECT COUNT(*) FROM EmailSearchDocuments_FTS WHERE EmailSearchDocuments_FTS MATCH 'orphancheck' AND rowid NOT IN (SELECT rowid FROM EmailSearchDocuments)"));
+        Assert.Equal(8, await _db.ScalarAsync("SELECT COUNT(*) FROM EmailSearchDocuments_FTS WHERE EmailSearchDocuments_FTS MATCH 'orphancheck'"));
         await _db.Emails.IntegrityCheckAsync();
     }
 
@@ -504,7 +523,7 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version"));
-        Assert.Equal(6, MailStoreSchema.SchemaVersion); // v6 新增原始 .eml 下载状态
+        Assert.Equal(7, MailStoreSchema.SchemaVersion); // v7 新增完整正文搜索索引
         var after = (await _db.Emails.GetForAccountAsync("gmail")).Single();
         Assert.Equal(before, after);
         Assert.True(after.IsRead);
@@ -520,9 +539,9 @@ public class LocalMailSearchTests : IAsyncLifetime
     // ---------------------------------------------------------------- 性能（实测，写入 search-performance-metrics.txt，由 CI 打印）
 
     [Fact]
-    public async Task Performance_20000Mails_FtsAndChineseSubstring()
+    public async Task Performance_100000Mails_FullBodyChinese()
     {
-        const int n = 20_000;
+        const int n = 100_000;
         var rnd = new Random(42);
         string[] cn = { "订单", "发票", "账单", "快递", "会议", "通知", "报名", "验证码", "优惠", "退款" };
         string[] en = { "invoice", "order", "meeting", "shipping", "receipt", "newsletter", "security", "update", "report", "travel" };
@@ -533,19 +552,58 @@ public class LocalMailSearchTests : IAsyncLifetime
             var mailbox = i % 5 == 0 ? "Sent" : "INBOX";
             var w1 = en[rnd.Next(en.Length)];
             var c1 = cn[rnd.Next(cn.Length)];
-            mails.Add(Mail(account, mailbox, $"{w1} 第{i}号{c1}提醒", snippet: $"尊敬的用户，您的{cn[rnd.Next(cn.Length)]}已处理完毕。This is {en[rnd.Next(en.Length)]} number {i} with some longer text to resemble a real preview snippet of around one hundred characters.",
+            mails.Add(Mail(account, mailbox, $"{w1} 第{i}号{c1}提醒", snippet: $"尊敬的用户，您的{cn[rnd.Next(cn.Length)]}已处理完毕。This is {en[rnd.Next(en.Length)]} number {i}.",
                 senderName: $"Sender {i % 200}", senderAddress: $"user{i % 500}@domain{i % 37}.example", date: T0.AddMinutes(-i)));
         }
         var sw = Stopwatch.StartNew();
         await _db.Emails.SaveAsync(mails);
         var insertMs = sw.ElapsedMilliseconds;
 
+        // 查询实测需要完整正文索引，而不是 200 字摘要。这里按生产表结构和生产切词函数直接批量造 10 万条索引文档；
+        // 这样测的是搜索耗时，不把 MIME 解析 / 文件 IO 的索引重建时间混进查询数字。正文按 UTF-8 约 5 KiB 生成。
+        sw.Restart();
+        using (var c = new SqliteConnection(_db.Cs))
+        {
+            await c.OpenAsync();
+            using var tx = c.BeginTransaction();
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = @"
+                INSERT INTO EmailSearchDocuments (
+                    EmailId, SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex,
+                    BodyText, AttachmentNames, RecipientText, CcText, HasAttachment, MetadataKey, BodyKey, IndexedAt)
+                VALUES ($Id, $Subject, $Sender, '', '', $Body, '', $RawBody, '', '', '', 0, '', 'benchmark', datetime('now'))";
+            var pId = cmd.Parameters.Add("$Id", SqliteType.Text);
+            var pSubject = cmd.Parameters.Add("$Subject", SqliteType.Text);
+            var pSender = cmd.Parameters.Add("$Sender", SqliteType.Text);
+            var pBody = cmd.Parameters.Add("$Body", SqliteType.Text);
+            var pRawBody = cmd.Parameters.Add("$RawBody", SqliteType.Text);
+            foreach (var mail in mails)
+            {
+                var body = BuildBenchmarkBody(mail.ImapUid ?? 0);
+                pId.Value = mail.Id;
+                pSubject.Value = SearchTextNormalizer.ToIndexText(mail.Subject);
+                pSender.Value = SearchTextNormalizer.ToIndexText(mail.SenderName + " " + mail.SenderAddress);
+                pBody.Value = SearchTextNormalizer.ToIndexText(body);
+                pRawBody.Value = body;
+                await cmd.ExecuteNonQueryAsync();
+            }
+            using (var clear = c.CreateCommand())
+            {
+                clear.Transaction = tx;
+                clear.CommandText = "DELETE FROM EmailSearchIndexQueue";
+                await clear.ExecuteNonQueryAsync();
+            }
+            await tx.CommitAsync();
+        }
+        var indexMs = sw.ElapsedMilliseconds;
+
         var report = new StringBuilder();
-        report.AppendLine("KeeprawMail 本地搜索实测（真实 SQLite，Emails_FTS + 现有触发器；每个查询取 5 次中的最大与中位耗时，含 COUNT + 首页 200 封读取）");
-        report.AppendLine($"邮件数: {n}（3 个账号，INBOX + Sent；Subject / SenderName / SenderAddress / Snippet 约 160 字摘要）");
-        report.AppendLine($"写入 {n} 封（含 FTS 触发器）: {insertMs} ms");
+        report.AppendLine("KeeprawMail 完整正文本地搜索实测（真实 SQLite + FTS5；每个查询取 5 次中的最大与中位耗时，含 COUNT + 首页 200 封读取与命中上下文生成）");
+        report.AppendLine($"邮件数: {n}（3 个账号，INBOX + Sent；合成正文 UTF-8 平均约 5 KiB；索引文档使用生产 CJK bigram 切词）");
+        report.AppendLine($"写入 {n} 封元数据: {insertMs} ms；批量建立完整正文索引文档: {indexMs} ms");
         var worst = 0L;
-        foreach (var q in new[] { "invoice", "invoice meeting", "\"number 1234\"", "from:domain7", "subject:receipt", "发票", "订单 退款", "subject:验证码", "发票 invoice", "不存在的词", "zzzz" })
+        foreach (var q in new[] { "发票", "电子发票", "票", "订单 退款", "发票 invoice", "\"您好，张经理\"", "不存在的词" })
         {
             var times = new List<long>();
             MailSearchPage? page = null;
@@ -557,8 +615,7 @@ public class LocalMailSearchTests : IAsyncLifetime
             }
             times.Sort();
             worst = Math.Max(worst, times[^1]);
-            var kind = MailSearchQuery.TryParse(q, out var parsed, out _) && parsed!.SubstringTerms.Any() ? (parsed.FtsTerms.Any() ? "FTS+子串" : "子串") : "FTS";
-            report.AppendLine($"  {q,-22} [{kind}] 匹配 {page!.TotalCount,6} 封，返回 {page.Items.Count,3} 封；中位 {times[2],4} ms，最大 {times[^1],4} ms");
+            report.AppendLine($"  {q,-22} 匹配 {page!.TotalCount,6} 封，返回 {page.Items.Count,3} 封；中位 {times[2],4} ms，最大 {times[^1],4} ms");
         }
         report.AppendLine("说明：搜索全程只读本地 SQLite，IMAP 请求数 = 0，下载字节 = 0。");
         await File.WriteAllTextAsync(Path.Combine(AppContext.BaseDirectory, "search-performance-metrics.txt"), report.ToString(), new UTF8Encoding(false));
@@ -566,5 +623,27 @@ public class LocalMailSearchTests : IAsyncLifetime
         // 宽松上限，只用于发现数量级退化（CI 机器速度差异大）
         Assert.True(worst < 3000, report.ToString());
         await _db.Emails.IntegrityCheckAsync();
+    }
+
+    private static string BuildBenchmarkBody(uint uid)
+    {
+        var phrase = (uid % 20) switch
+        {
+            0 => "您好！张经理，您的电子发票已经开具，请查收。",
+            1 => "订单退款已经完成，退款金额会原路退回。",
+            2 => "本次登录验证码是 823451，请勿泄露。",
+            3 => "会议纪要：仓库尾箱钥匙已经归还。",
+            _ => "尊敬的用户，您的业务已经处理完毕，感谢使用本服务。",
+        };
+        var chinese = string.Concat(Enumerable.Repeat(phrase, 4));
+        var targetBytes = 5120;
+        var fillerBytes = Math.Max(100, targetBytes - Encoding.UTF8.GetByteCount(chinese));
+        const string block = "invoiceprocessingreportgenerationroutinebusinessnotificationarchivepayload";
+        var fillerLength = fillerBytes - 1;
+        var filler = string.Create(fillerLength, block, static (span, b) =>
+        {
+            for (var i = 0; i < span.Length; i++) span[i] = b[i % b.Length];
+        });
+        return chinese + " " + filler;
     }
 }

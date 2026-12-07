@@ -1,87 +1,137 @@
-# 本地邮件搜索（PR #6）
+# 本地邮件搜索（完整正文版）
 
 KeeprawMail 的搜索**只在本机 SQLite 数据库中查找已经同步下来的邮件**：不连接邮件服务器、不发送 IMAP SEARCH、不为了搜索下载正文或附件。
 
 ## 1. 搜索范围
 
-| 可以搜到 | 搜不到（当前版本的已知限制） |
+| 可以搜到 | 搜不到 |
 | --- | --- |
-| 主题 `Subject` | 尚未下载的完整正文 |
-| 发件人姓名 `SenderName` | 已下载正文中没有进入摘要的部分（摘要约 200 字） |
-| 发件人邮箱 `SenderAddress` | 附件名与附件内容 |
-| 邮件摘要 `Snippet`：完整 `.eml` 落地后从本地正文提取的摘要 | 收件人、抄送（数据库未保存） |
-| 所有账号、所有已同步的文件夹（INBOX、已发送、垃圾箱、归档等） | 从未同步到本机的邮件 |
+| 主题 `Subject` | 从未同步到本机的邮件 |
+| 发件人姓名与邮箱 | 附件文件内容本身 |
+| 收件人姓名与邮箱 `Recipients` | 尚未进入 `EmailSearchDocuments` 的邮件（重建期间界面提示结果可能不全） |
+| 抄送姓名与邮箱 `Cc` | 已损坏或缺失的 `.eml` 的完整正文；这类邮件仍先按主题、地址、已有摘要进入索引 |
+| 完整 `.eml` 解析出的正文纯文本（不是 200 字摘要） | 邮件服务器上还没有同步下来的新邮件 |
+| 附件文件名 | 附件二进制内容 |
 
-> 摘要可搜索 ≠ 完整正文可搜索。虽然完整邮件现在会保存为标准 `.eml`，当前 FTS 索引仍只覆盖主题、发件人和摘要；把完整正文加入索引需要新的 FTS 表或列（数据库结构变更 + 一次性重建索引），留到独立 PR。
+正文索引来自本地 `.eml`：HTML 先转成纯文本，纯文本不再截断到摘要长度。附件不下载额外内容，只索引邮件里已有的文件名。
 
 ## 2. 搜索语法
 
 | 输入 | 含义 |
 | --- | --- |
-| `invoice` | 在主题、发件人姓名、发件人邮箱、摘要中搜索；英文保留**词前缀**匹配并补充字面子串匹配（`invoic` 也能找到 invoice / invoices），不区分大小写 |
-| `invoice payment` | 空格分隔的多个词必须**全部**匹配（AND），可以分别出现在不同字段 |
-| `"flight confirmation"` | 引号短语：词序完全一致才匹配（不做前缀扩展） |
+| `invoice` | 在主题、发件人、收件人、抄送、正文、附件名中搜索；英文保留词前缀匹配，不区分大小写 |
+| `invoice payment` | 空格分隔的多个词必须全部匹配（AND），可以分别出现在不同字段 |
+| `"flight confirmation"` | 引号短语：词序一致才匹配（不做前缀扩展） |
 | `subject:invoice` / `subject:"月度 账单"` | 只搜主题 |
 | `from:amazon` / `from:noreply@amazon.com` / `from:京东` | 搜发件人姓名与发件人邮箱 |
-| `发票` / `电子发票 已开` | 中文按**子串**匹配（见第 3 节） |
+| `to:zhangsan` / `to:张三` | 搜收件人姓名与邮箱 |
+| `cc:lisi` / `cc:李四` | 搜抄送姓名与邮箱 |
+| `filename:季度报告.pdf` | 搜附件文件名 |
+| `has:attachment` | 只保留本地 `.eml` 中解析到附件的邮件 |
+| `before:2026-02-01` | 只保留本机日期 2026-02-01 零点之前的邮件 |
+| `after:2026-02-01` | 只保留本机日期 2026-02-01 零点及以后的邮件 |
+| `in:Archive` / `in:"[Gmail]/Sent Mail"` | 只搜指定文件夹；INBOX 按 IMAP 规则不区分大小写 |
+| `发票` / `电子发票 已开` | 中文按第 3 节的两字词索引匹配 |
 
-- 字段名只有 `subject:` 和 `from:`（不区分大小写，白名单）。其它 `xxx:yyy`（如 `to:bob`、`http://…`）按普通文字搜索。
-- 没有 OR / NOT / 括号等运算符：用户输入里的 `AND`、`OR`、`NOT`、`*`、`^`、`(`、`)`、`:`、`%`、`_`、`'` 都只是普通文字。
+- 字段名只有 `subject:`、`from:`、`to:`、`cc:`、`filename:`（不区分大小写，白名单）。其它带冒号的输入按普通文字处理。
+- 没有 OR / NOT / 括号等运算符：用户输入里的 `AND`、`OR`、`NOT`、`*`、`^`、`(`、`)`、`:`、`%`、`_`、`'` 都不会变成 SQL 或 FTS 运算符。
 - 缺少结束引号时，引号后的全部内容当作短语。控制字符（含 NUL）当作空格。
 - 只有标点符号的词被忽略；整个输入都没有文字 / 数字时提示“请输入至少一个文字、字母或数字再搜索”。
 - 输入超过 256 个字符或超过 16 个词时给出提示，不会悄悄截断。
 
-## 3. 中文搜索
+## 3. 中文、日文、谚文切词
 
-现有 `Emails_FTS` 使用 SQLite FTS5 默认的 **unicode61** 分词器，它按空格和标点切词，**连续的中文被当作一个词**：
-“您的电子发票已开具”整体是一个 token，FTS5 MATCH `发票` 找不到它（测试 `Chinese_SubstringOfTitle_SnippetSenderAndFieldFilters` 中实际验证了这一点）。
+SQLite FTS5 默认的 unicode61 会把连续中文当成一个长 token，直接搜“发票”找不到“您的电子发票已开具”。v7 不加载原生分词扩展，而是在写入索引前和查询前用同一段 C# 代码做规范化：
 
-本 PR 采用不改数据库结构的最小方案：
+- 连续中日韩文字切成**相邻两字一组**：`电子发票` → `电子 子发 发票`。
+- 查询做同样切分，并放进 FTS5 字符串短语中匹配，保证两个字仍按原顺序相邻出现。
+- 每个连续 CJK 段的最后一个字额外作为单字 token 写入索引；单字查询使用 FTS5 前缀匹配。这样“票”能命中“发票”，不需要扫描正文。
+- 中文标点不切断 CJK 连续段：`您好，世界` 与 `您好世界` 使用同一种索引形式。空白、英文、数字会切断连续段。
+- 繁体汉字、日文假名、谚文、扩展区汉字都按同一规则处理。扩展区字符按 Unicode Rune 处理，不把 UTF-16 代理项当成两个字符。
+- 英文、数字、邮箱地址仍交给 unicode61。因为规范化后 CJK 与英文之间已经有明确边界，`购买iPhone订单` 中的 `iPhone` 可以直接按词前缀搜到，不再需要旧版对四列短摘要做 LIKE 扫描。
 
-- **不含中日韩字符的词**（英文、数字、邮箱地址）：普通词使用 `FTS5 MATCH OR LIKE`，保留原有前缀/短语能力，并补充字面子串匹配，避免中文与英文紧连时漏搜。非 CJK 引号短语保持 FTS 精确匹配，不扩展前缀。
-- **含中日韩字符的词**（汉字、假名、谚文，包括“iPhone订单”这类中英紧连的词）：对同样四列做子串匹配
-  `IFNULL(col,'') LIKE $p ESCAPE '\'`，`$p` 是参数，`\`、`%`、`_` 已转义。
-- 同一个查询里两类词可以混用（`发票 invoice`）：每个词的候选条件独立求 OR，各词之间用 AND；不能将全部 FTS 词合并为必须成立的前置条件。
+不采用 trigram 的原因不变：trigram 对两个汉字的高频词没有优势，而且会显著放大索引。当前方案只需要托管 C# 代码，Native AOT 不引入额外原生分词库。
 
-为什么不用 trigram 分词器：需要新建 FTS 表（结构版本 5 → 6）并对全部邮件重建一次索引；而且 trigram 对最常见的**两个汉字**的词（发票、订单、快递）无法用索引匹配，仍然要回退到扫描。
-四个可搜索列都是短文本（摘要约 200 字），实测 2 万封邮件的中文子串搜索约 30 ms（见第 6 节），因此本 PR 不引入结构变更。
+## 4. 索引结构与后台重建
 
-回归覆盖：扩展区汉字姓名“𠮷田先生”搜 `𠮷` / `from:𠮷`（解析按 Unicode Rune 判断文字）；“购买iPhone成功”搜 `iphone`、“腾讯QQ邮箱团队”搜 `from:qq`，以及四字段内的中英紧连和混合查询。
+数据库结构版本为 **7**。新增表：
 
-## 4. 查询实现（`KeeprawMail.Core`）
+- `Emails.Recipients` / `Emails.Cc`：同步 ENVELOPE 时保存平铺后的收件人、抄送。
+- `EmailSearchDocuments`：每封邮件一行，保存六个规范化索引列、正文纯文本、附件名、收件人 / 抄送显示文本、是否有附件、用于避免重复写入的内容键。
+- `EmailSearchDocuments_FTS`：FTS5 外部内容表，只索引 `SubjectIndex`、`SenderIndex`、`RecipientIndex`、`CcIndex`、`BodyIndex`、`AttachmentIndex`。
+- `EmailSearchIndexQueue`：等待建立完整正文索引的邮件队列；`QueueVersion` 在每次重新入队时递增，索引器只删除自己开始处理时的版本，避免“处理期间正文刚好下载完成”被旧的索引完成操作误删。
 
-- `Search/MailSearchQuery.cs`：解析与转义。每个 FTS 词生成为 FTS5 字符串 `"…"`（内部双引号写成 `""`），普通词加 `*` 做前缀；列过滤只使用白名单列名 `Subject`、`{SenderName SenderAddress}`。
-- `Storage/EmailStore.Search.cs`：`SearchAsync(query, limit, offset, ct)`，**一条 SELECT 直接返回邮件记录**（无“先查 ID 再逐封读取”的 N+1）：
+触发器规则：
+
+- 新增邮件、元数据变化、摘要变化、`.eml` 路径 / 大小 / 下载状态变化都会把邮件放入队列。
+- 删除邮件或删除账号会同时删除队列和搜索文档。
+- 从 v6 或更早版本升级时，已有邮件全部入队；迁移本身不解析大正文，避免启动时长时间阻塞。
+
+后台索引器 `MailSearchIndexer` 每批处理 50 封：
+
+- `.eml` 已完整下载：从本地文件解析正文、附件名、收件人和抄送。
+- `.eml` 尚未下载：先索引主题、地址和已有摘要，让邮件尽早可搜；完整 `.eml` 落地后触发器会重新入队，再补完整正文和附件名。
+- `.eml` 缺失或损坏：仍索引主题、地址和已有摘要，但这封邮件留在队列中并记录错误类型，搜索结果继续提示“索引建立中，结果可能不全”；不会每秒重复解析同一个已知坏文件，只有邮件行再次变化时才重新入队。
+
+## 5. 查询实现（`KeeprawMail.Core`）
+
+- `Search/MailSearchQuery.cs`：解析语法并生成 FTS5 MATCH 表达式。每个词都是双引号 FTS 字符串，内部双引号成对转义；列名来自白名单。英文普通词加 `*` 做前缀；CJK 先规范化再按短语匹配；末尾是单个 CJK 字时使用前缀匹配。
+- `Storage/EmailStore.Search.cs`：`SearchAsync(query, limit, offset, ct)` 用同一个 WHERE 做 `COUNT(*)` 和一页 `SELECT`：
 
 ```sql
-SELECT <列> FROM Emails
-WHERE (rowid IN (SELECT rowid FROM Emails_FTS WHERE Emails_FTS MATCH $F0)
-       OR IFNULL(Subject,'') LIKE $L0 ESCAPE '\' OR …)
-  AND (IFNULL(Subject,'') LIKE $L1 ESCAPE '\' OR …)
-ORDER BY julianday(Date) DESC, Date DESC, Id DESC   -- 与首页相同的真实时间排序
+SELECT <邮件列>
+FROM Emails e JOIN EmailSearchDocuments d ON d.EmailId = e.Id
+WHERE d.rowid IN (
+  SELECT rowid FROM EmailSearchDocuments_FTS WHERE EmailSearchDocuments_FTS MATCH $F0
+)
+  AND d.HasAttachment = 1              -- 仅 has:attachment 时
+  AND julianday(e.Date) >= julianday($Qn) -- 仅 after: 时；before:/after: 按本机日期换算成 UTC 边界
+  AND (e.Mailbox = $Qn OR (e.Mailbox = 'INBOX' COLLATE NOCASE AND $Qn = 'INBOX' COLLATE NOCASE)) -- 仅 in: 时；INBOX 以外精确匹配
+ORDER BY julianday(Date) DESC, Date DESC, Id DESC
 LIMIT $Limit OFFSET $Offset
 ```
 
-  另有一条相同 WHERE 的 `COUNT(*)` 返回总数。所有用户输入都通过参数绑定；SQL 文本中只有固定片段、白名单列名和参数名。
-  SQLite VM progress handler 检查取消令牌，中断扫描后按取消处理，并在连接回池前移除回调。
-  SQLite 异常被转换为 `MailSearchException("搜索条件无法执行，请修改搜索内容后重试。")`，不向用户显示原始错误。
-- `Id` 是主键、FTS 条件用 `rowid IN (…)`，同一封邮件不会重复返回；身份始终是 `(AccountId, Mailbox, UID)`，不按主题 / 发件人 / 日期推断或合并。
-- `Search/LatestOnlyRunner.cs`：列表加载协调器。收件箱加载、搜索、加载更多都经过它；新请求取消并作废旧请求，旧结果晚到也会被丢弃。
+- 所有用户输入都通过参数绑定；SQL 文本中只有固定片段、白名单列名和参数名。
+- SQLite VM progress handler 检查取消令牌；连续快速搜索时仍由 `LatestOnlyRunner` 只采用最后一次结果。
+- 搜索结果会读取同一批邮件的 `BodyText` / `AttachmentNames`，由 `SearchContextBuilder` 取第一个命中位置前后约 70 个字符作为上下文，并返回 UTF-16 高亮范围。CJK 高亮匹配忽略标点差异，但英文 `a` 等真实文字不会被跳过。
 
-## 5. 界面行为（`KeeprawMail`）
+## 6. 界面行为（`KeeprawMail`）
 
-- 搜索框按 Enter 或点击放大镜才搜索（输入过程中不搜索）；清空搜索框（包括 × 按钮）或点击“清除搜索”恢复**统一收件箱**（仅 INBOX；不再有每账号 100 封上限，滚动到底部时按页继续加载）。
-- 搜索结果每次加载 200 封，列表上方显示“共 N 封，已显示最新的 M 封”，底部“加载更多结果”每次追加 200 封（按 Id 去重）。
-- 每个搜索结果显示“账号邮箱 · 文件夹”（INBOX 显示为“收件箱”，其它文件夹显示服务器名称），区分跨账号 / 跨文件夹的邮件。
-- 无匹配时显示空状态和搜索范围说明；输入无法搜索时显示提示并清空列表，不保留旧结果；搜索失败显示失败提示，不显示假成功。
-- 查询在后台线程执行（`Task.Run`），界面保持响应；连续快速搜索时只采用最后一次的结果。
-- 同步完成后：如果正在显示搜索结果，**保留关键词并重新执行本地搜索**（保留已加载的数量），不会跳回收件箱；完整 `.eml` 落地后摘要更新按 Id 同时作用于搜索结果。
-- 搜索结果像普通邮件一样打开：按邮件自己的 `AccountId / Mailbox / ImapUid` 读取本地 `.eml`；尚未下载完整原文时优先下载这一封；已读、星标、标签页功能不变（星标改为按邮件所属账号同步到服务器）。
-- `Ctrl+E` 聚焦搜索框。限制：焦点在邮件正文（WebView2）内部时，按键由 WebView2 处理，Ctrl+E 不生效，先点一下邮件列表即可。
+- 搜索框按 Enter 或点击放大镜才搜索；清空搜索框或点击“清除搜索”恢复统一收件箱。
+- 搜索结果每次加载 200 封，底部“加载更多结果”每次追加 200 封。
+- 每个搜索结果显示命中处上下文，并用 WinUI `TextBlock.TextHighlighters` 高亮命中词；正文不放进 WebView2 列表项。
+- 索引队列非空时，结果标题追加“索引建立中，结果可能不全”。
+- 无匹配时显示搜索范围说明；搜索失败显示失败提示，不显示假成功。
+- 同步完成后仍保留关键词并重新执行本地搜索。
+- 搜索结果像普通邮件一样打开：按邮件自己的 `AccountId / Mailbox / ImapUid` 读取本地 `.eml`；尚未下载完整原文时优先下载这一封。
+- `Ctrl+E` 聚焦搜索框。限制不变：焦点在 WebView2 正文内部时按键由 WebView2 处理。
 
-## 6. 数据库与性能
+## 7. 10 万封实测
 
-- 当前数据库结构版本为 6（完整邮件下载状态字段）；搜索仍使用原有 `Emails_FTS` 与触发器维护主题、发件人和摘要索引。
-- 新增、完整 `.eml` 落地后的摘要更新、归档、服务器删除、删除账号都通过现有触发器维护索引（集成测试逐一验证并执行 FTS5 `integrity-check`）。
-- 当前性能数据由 Linux CI 的 `search-performance-metrics.txt` 打印（2 万封邮件，含 COUNT 与 200 封结果读取）。加入 LIKE 兜底后，英文查询也可能扫描四个短文本字段；不再沿用修复前纯 FTS 的耗时数据。
-- 网络：搜索的 IMAP 请求数 = 0、下载字节 = 0（`SyncedMail_ImmediatelySearchable_AndSearchCausesNoNetwork` 用可计数的假 IMAP 服务器验证）。
+测试：`Performance_100000Mails_FullBodyChinese`。测试用真实 SQLite + FTS5 + 生产 CJK 规范化函数直接造 10 万条索引文档；这样测的是**查询耗时**，不把 MIME 解析和文件 IO 的索引重建时间混入查询数字。合成正文 UTF-8 平均约 5 KiB，分布在 3 个账号、INBOX / Sent。数字含 `COUNT(*)`、首页 200 封读取和命中上下文生成；每个查询跑 5 次。
+
+本机 Windows（2026-12-07，Release）实测：
+
+| 查询 | 匹配数 | 返回 | 中位耗时 | 最大耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| `发票` | 14306 | 200 | 111 ms | 127 ms |
+| `电子发票` | 5000 | 200 | 59 ms | 66 ms |
+| `票` | 14306 | 200 | 110 ms | 114 ms |
+| `订单 退款` | 5000 | 200 | 55 ms | 57 ms |
+| `发票 invoice` | 14306 | 200 | 125 ms | 129 ms |
+| `"您好，张经理"` | 5000 | 200 | 62 ms | 64 ms |
+| `不存在的词` | 0 | 0 | 1 ms | 1 ms |
+
+同一实测写入 100000 封元数据用 2552 ms；批量建立完整正文索引文档用 31473 ms。搜索全程只读本地 SQLite，IMAP 请求数 = 0，下载字节 = 0。Linux CI 每次也会重新生成并上传 `search-performance-metrics.txt`；不同机器数字会变，文档这里只记录本机实测，不写估计。
+
+## 8. 回归覆盖
+
+自动化测试覆盖：
+
+- 两字词、单字、中英混排、繁体、日文假名、带标点中文短语、扩展区汉字。
+- 正文超过原 280 字摘要长度后仍可搜。
+- `to:`、`cc:`、`filename:`、`has:attachment`、`before:`、`after:`、`in:`。
+- 队列未建完时搜索可用并返回“索引建立中”；索引完成后该提示消失。
+- 命中上下文和高亮范围。
+- v2 旧库升级到 v7 不丢账号、邮件、`.eml` 或凭据；旧邮件进入后台索引队列。
+- 删除邮件 / 删除账号后搜索文档同步删除；FTS5 `integrity-check` 通过。

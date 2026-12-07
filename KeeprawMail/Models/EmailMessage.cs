@@ -32,6 +32,12 @@ namespace KeeprawMail.Models
         /// </summary>
         public string SenderAddress { get; set; } = string.Empty;
 
+        /// <summary>收件人姓名与邮箱（搜索索引用）。</summary>
+        public string Recipients { get; set; } = string.Empty;
+
+        /// <summary>抄送姓名与邮箱（搜索索引用）。</summary>
+        public string Cc { get; set; } = string.Empty;
+
         /// <summary>
         /// 发送日期
         /// </summary>
@@ -90,6 +96,7 @@ namespace KeeprawMail.Models
         {
             get
             {
+                if (!string.IsNullOrEmpty(SearchContext)) return SearchContext;
                 if (!string.IsNullOrEmpty(_snippet)) return _snippet;
                 return _previewState switch
                 {
@@ -118,6 +125,12 @@ namespace KeeprawMail.Models
 
         /// <summary>最近一次完整下载失败原因（不含邮件内容）。</summary>
         public string BodyError { get; set; } = string.Empty;
+
+        /// <summary>搜索命中处的上下文（只在搜索结果中设置，不写数据库）。</summary>
+        public string SearchContext { get; set; } = string.Empty;
+
+        /// <summary>搜索上下文里的高亮范围（UTF-16 字符偏移）。</summary>
+        public System.Collections.Generic.IReadOnlyList<KeeprawMail.Core.Search.SearchHighlight> SearchHighlights { get; set; } = System.Array.Empty<KeeprawMail.Core.Search.SearchHighlight>();
 
         /// <summary>
         /// IMAP UID（为 null 时从 Id 解析）
