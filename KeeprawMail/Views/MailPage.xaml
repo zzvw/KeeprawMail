@@ -194,6 +194,7 @@
 
                                     <!-- 摘要：纯文本 TextBlock（不是 WebView2），最多 3 行，超出显示省略号；未就绪时显示预览状态提示 -->
                                     <TextBlock Text="{x:Bind SnippetDisplay, Mode=OneWay}"
+                                               local:TextHighlighting.Ranges="{x:Bind SearchHighlights, Mode=OneWay}"
                                                Opacity="{x:Bind SnippetOpacity, Mode=OneWay}"
                                                FontSize="12"
                                                Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"

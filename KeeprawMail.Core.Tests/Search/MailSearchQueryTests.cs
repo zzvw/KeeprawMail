@@ -75,11 +75,10 @@ public class MailSearchQueryTests
     {
         var q = Parse("subject:invoice FROM:amazon subject:\"monthly bill\"");
         Assert.Equal(new[] { MailSearchField.Subject, MailSearchField.From, MailSearchField.Subject }, q.Terms.Select(t => t.Field));
-        Assert.Equal("Subject : \"invoice\"* AND {SenderName SenderAddress} : \"amazon\"* AND Subject : \"monthly bill\"", q.BuildFtsMatchExpression());
+        Assert.Equal("SubjectIndex : \"invoice\"* AND {SenderIndex} : \"amazon\"* AND SubjectIndex : \"monthly bill\"", q.BuildFtsMatchExpression());
     }
 
     [Theory]
-    [InlineData("to:bob")]
     [InlineData("Snippet:abc")]
     [InlineData("rowid:1")]
     [InlineData("http://example.com")]
@@ -95,8 +94,8 @@ public class MailSearchQueryTests
     [Theory]
     [InlineData("a\"b", "\"a\"* AND \"b\"")]
     [InlineData("AND OR NOT", "\"AND\"* AND \"OR\"* AND \"NOT\"*")]
-    [InlineData("NEAR(a", "\"NEAR(a\"*")]
-    [InlineData("x*y^", "\"x*y^\"*")]
+    [InlineData("NEAR(a", "\"NEAR a\"*")]
+    [InlineData("x*y^", "\"x y\"*")]
     public void Operators_AreLiteralStrings(string input, string expected) =>
         Assert.Equal(expected, Parse(input).BuildFtsMatchExpression());
 
@@ -105,7 +104,7 @@ public class MailSearchQueryTests
     {
         // 字段值里出现双引号：只能通过 subject:"..." 之外的方式出现，这里直接构造检验转义
         var q = Parse("o'brien");
-        Assert.Equal("\"o'brien\"*", q.BuildFtsMatchExpression());
+        Assert.Equal("\"o brien\"*", q.BuildFtsMatchExpression());
     }
 
     [Fact]
@@ -118,12 +117,13 @@ public class MailSearchQueryTests
     }
 
     [Fact]
-    public void Cjk_UsesSubstring_NotFts()
+    public void Cjk_UsesBigramFts_NotLike()
     {
         var q = Parse("发票 invoice subject:账单 from:京东");
-        Assert.Equal(new[] { "发票", "账单", "京东" }, q.SubstringTerms.Select(t => t.Text));
-        Assert.Equal("\"invoice\"*", q.BuildFtsMatchExpression());
-        Assert.Null(Parse("发票").BuildFtsMatchExpression());
+        Assert.Empty(q.SubstringTerms);
+        Assert.Equal("\"发票\" AND \"invoice\"* AND SubjectIndex : \"账单\" AND {SenderIndex} : \"京东\"", q.BuildFtsMatchExpression());
+        Assert.Equal("\"发票\"", Parse("发票").BuildFtsMatchExpression());
+        Assert.Equal("\"票\"*", Parse("票").BuildFtsMatchExpression());
         Assert.True(MailSearchQuery.ContainsCjk("カタカナ"));
         Assert.True(MailSearchQuery.ContainsCjk("한국어"));
         Assert.True(MailSearchQuery.ContainsCjk("𠀀")); // 扩展 B（代理对）

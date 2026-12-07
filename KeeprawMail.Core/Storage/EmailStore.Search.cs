@@ -1,10 +1,11 @@
+using System.Globalization;
 using KeeprawMail.Core.Search;
 using Microsoft.Data.Sqlite;
 
 namespace KeeprawMail.Core.Storage;
 
 /// <summary>一页搜索结果。<see cref="TotalCount"/> 是全部匹配数，界面据此提示“共 N 封，已显示 M 封”，不会无提示截断。</summary>
-public sealed record MailSearchPage(IReadOnlyList<StoredEmail> Items, int TotalCount, int Offset, int Limit)
+public sealed record MailSearchPage(IReadOnlyList<StoredEmail> Items, int TotalCount, int Offset, int Limit, bool IsIndexBuilding)
 {
     public bool HasMore => Offset + Items.Count < TotalCount;
 }
@@ -18,10 +19,9 @@ public sealed partial class EmailStore
     public const int MaxSearchPageSize = 1000;
 
     /// <summary>
-    /// 本地邮件搜索：所有账号、所有已同步文件夹（不限于首页的 INBOX / 每账号 100 封），只读本地 SQLite，不访问网络。
-    /// 普通英文词使用 FTS5 MATCH OR LIKE，短语保留 FTS 精确词序；含中日韩字符的词按子串匹配同样四列。
-    /// 过滤、按真实时间倒序（<see cref="ListOrderSql"/>，julianday）、LIMIT / OFFSET 都在 SQLite 中完成，一次查询直接返回邮件记录（无 N+1）。
-    /// Id 是主键、FTS 条件用 rowid IN (...)，同一封邮件不会重复返回；不按主题 / 发件人 / 日期推断或合并邮件。
+    /// 本地邮件搜索：所有账号、所有已同步文件夹，只读本地 SQLite，不访问网络。
+    /// 可搜内容是主题、发件人、收件人、抄送、完整正文纯文本和附件文件名；正文不再用 LIKE 逐行扫描。
+    /// 只有已进入 EmailSearchDocuments 的邮件能被搜到；后台重建时 <see cref="MailSearchPage.IsIndexBuilding"/> 为 true，界面必须提示结果可能不全。
     /// </summary>
     /// <exception cref="MailSearchException">SQLite 拒绝查询时（消息可直接显示，不含原始错误）。</exception>
     public async Task<MailSearchPage> SearchAsync(MailSearchQuery query, int limit = DefaultSearchPageSize, int offset = 0, CancellationToken ct = default)
@@ -37,21 +37,22 @@ public sealed partial class EmailStore
         using var count = c.CreateCommand();
         using var select = c.CreateCommand();
         var where = BuildSearchWhere(query, count, select);
-        count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {where}";
-        select.CommandText = $"SELECT {Columns} FROM Emails WHERE {where} ORDER BY {ListOrderSql} LIMIT $Limit OFFSET $Offset";
+        const string from = "Emails e JOIN EmailSearchDocuments d ON d.EmailId = e.Id";
+        count.CommandText = $"SELECT COUNT(*) FROM {from} WHERE {where}";
+        select.CommandText = $"SELECT {Columns} FROM {from} WHERE {where} ORDER BY {ListOrderSql} LIMIT $Limit OFFSET $Offset";
         select.Parameters.AddWithValue("$Limit", limit);
         select.Parameters.AddWithValue("$Offset", offset);
 
-        // Microsoft.Data.Sqlite executes SQLite synchronously; passing ct to Async methods
-        // alone cannot stop a scan already inside sqlite3_step. Poll it in SQLite's VM.
         SQLitePCL.raw.sqlite3_progress_handler(c.Handle, 1000,
             _ => ct.IsCancellationRequested ? 1 : 0, null);
         try
         {
             var total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
             var items = total == 0 ? new List<StoredEmail>() : await ReadAsync(select, ct).ConfigureAwait(false);
+            if (items.Count > 0) items = await ApplySearchContextsAsync(c, query, items, ct).ConfigureAwait(false);
+            var pending = await GetSearchIndexPendingCountAsync(c, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            return new MailSearchPage(items, total, offset, limit);
+            return new MailSearchPage(items, total, offset, limit, pending > 0);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 9 && ct.IsCancellationRequested)
         {
@@ -59,51 +60,111 @@ public sealed partial class EmailStore
         }
         catch (SqliteException ex)
         {
-            // 正常情况下不会发生（表达式由 MailSearchQuery 按固定格式生成）；保底不把 SQLite 原始错误显示给用户
             throw new MailSearchException("搜索条件无法执行，请修改搜索内容后重试。", ex);
         }
         finally
         {
-            // Connections can be pooled: do not retain the token/callback on reuse.
             SQLitePCL.raw.sqlite3_progress_handler(c.Handle, 0, null, null);
         }
+    }
+
+    /// <summary>还没有进入完整正文索引的邮件数。</summary>
+    public async Task<int> GetSearchIndexPendingCountAsync(CancellationToken ct = default)
+    {
+        using var c = new SqliteConnection(_connectionString);
+        await c.OpenAsync(ct).ConfigureAwait(false);
+        return await GetSearchIndexPendingCountAsync(c, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> GetSearchIndexPendingCountAsync(SqliteConnection c, CancellationToken ct)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM EmailSearchIndexQueue";
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+    }
+
+    private static async Task<List<StoredEmail>> ApplySearchContextsAsync(SqliteConnection c, MailSearchQuery query, List<StoredEmail> items, CancellationToken ct)
+    {
+        using var cmd = c.CreateCommand();
+        var names = new List<string>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var name = "$Id" + i;
+            names.Add(name);
+            cmd.Parameters.AddWithValue(name, items[i].Id);
+        }
+        cmd.CommandText = $"SELECT EmailId, BodyText, AttachmentNames, RecipientText, CcText FROM EmailSearchDocuments WHERE EmailId IN ({string.Join(",", names)})";
+        var docs = new Dictionary<string, (string Body, string Attachments, string Recipients, string Cc)>(StringComparer.Ordinal);
+        using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                docs[reader.GetString(0)] = (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4));
+        }
+
+        return items.Select(item =>
+        {
+            docs.TryGetValue(item.Id, out var doc);
+            var context = SearchContextBuilder.Build(
+                query,
+                item.Subject,
+                item.SenderName + " " + item.SenderAddress,
+                doc.Recipients ?? item.Recipients,
+                doc.Cc ?? item.Cc,
+                doc.Body ?? "",
+                doc.Attachments ?? "");
+            return item with { SearchContext = context.Text, SearchHighlights = context.Highlights };
+        }).ToList();
     }
 
     /// <summary>生成 WHERE 子句并在两个命令上绑定相同参数。SQL 中只出现固定文本、白名单列名与参数名。</summary>
     private static string BuildSearchWhere(MailSearchQuery query, SqliteCommand a, SqliteCommand b)
     {
         var conditions = new List<string>();
-        var n = 0;
-        foreach (var term in query.Terms)
+        var match = query.BuildFtsMatchExpression();
+        if (!string.IsNullOrEmpty(match))
         {
-            var index = n++;
-            var name = "$L" + index;
-            var columns = term.Field switch
-            {
-                MailSearchField.Subject => new[] { "Subject" },
-                MailSearchField.From => new[] { "SenderName", "SenderAddress" },
-                _ => new[] { "Subject", "SenderName", "SenderAddress", "Snippet" },
-            };
-            var alternatives = columns.Select(col => $"IFNULL({col}, '') LIKE {name} ESCAPE '\\'").ToList();
-            if (!term.UsesSubstring)
-            {
-                // Keep quoted FTS phrases exact ("number 1234" must not match 12345).
-                if (term.IsPhrase) alternatives.Clear();
-                // unicode61 can combine Latin text with adjacent Chinese. A mandatory MATCH
-                // would discard the row before LIKE can find text visible in the list.
-                var ftsName = "$F" + index;
-                alternatives.Insert(0, $"rowid IN (SELECT rowid FROM Emails_FTS WHERE Emails_FTS MATCH {ftsName})");
-                var expression = MailSearchQuery.BuildFtsTermExpression(term);
-                a.Parameters.AddWithValue(ftsName, expression);
-                b.Parameters.AddWithValue(ftsName, expression);
-            }
-            conditions.Add("(" + string.Join(" OR ", alternatives) + ")");
-            var pattern = MailSearchQuery.ToLikePattern(term.Text);
-            a.Parameters.AddWithValue(name, pattern);
-            b.Parameters.AddWithValue(name, pattern);
+            conditions.Add("d.rowid IN (SELECT rowid FROM EmailSearchDocuments_FTS WHERE EmailSearchDocuments_FTS MATCH $F0)");
+            a.Parameters.AddWithValue("$F0", match);
+            b.Parameters.AddWithValue("$F0", match);
         }
 
-        // MailSearchQuery 保证至少有一个词
+        var n = 0;
+        foreach (var filter in query.Filters)
+        {
+            var name = "$Q" + n++;
+            switch (filter.Kind)
+            {
+                case MailSearchFilterKind.HasAttachment:
+                    conditions.Add("d.HasAttachment = 1");
+                    break;
+                case MailSearchFilterKind.Before:
+                    conditions.Add($"julianday(e.Date) < julianday({name})");
+                    AddDateBoundary(a, b, name, filter.Value);
+                    break;
+                case MailSearchFilterKind.After:
+                    conditions.Add($"julianday(e.Date) >= julianday({name})");
+                    AddDateBoundary(a, b, name, filter.Value);
+                    break;
+                case MailSearchFilterKind.InMailbox:
+                    // INBOX 按 IMAP 规则不区分大小写；其它文件夹名保持精确匹配。
+                    conditions.Add($"(e.Mailbox = {name} OR (e.Mailbox = 'INBOX' COLLATE NOCASE AND {name} = 'INBOX' COLLATE NOCASE))");
+                    a.Parameters.AddWithValue(name, filter.Value);
+                    b.Parameters.AddWithValue(name, filter.Value);
+                    break;
+            }
+        }
+
         return string.Join(" AND ", conditions);
+    }
+
+    private static void AddDateBoundary(SqliteCommand a, SqliteCommand b, string name, string value)
+    {
+        // before:/after: 按用户本机日期理解，再换算成 UTC 绝对时刻比较。before 是“该日零点之前”，after 是“该日零点及以后”。
+        var date = DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var local = date.ToDateTime(TimeOnly.MinValue);
+        var offset = TimeZoneInfo.Local.GetUtcOffset(local);
+        var utc = new DateTimeOffset(local, offset).UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
+        a.Parameters.AddWithValue(name, utc);
+        b.Parameters.AddWithValue(name, utc);
     }
 }

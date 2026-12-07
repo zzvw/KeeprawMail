@@ -1,4 +1,5 @@
 using KeeprawMail.Core.Imap;
+using KeeprawMail.Core.Search;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Sync;
 using KeeprawMail.Core.Tests.Fakes;
@@ -446,6 +447,7 @@ public class IncrementalSyncTests : IDisposable
         Assert.Equal("cached snippet text", row.Snippet);
         Assert.Equal("renamed on server", row.Subject);
         Assert.True(row.IsRead);
+        await new MailSearchIndexer(_db.Cs).ProcessPendingAsync();
         Assert.Single(await _db.Emails.SearchIdsAsync("renamed"));
         Assert.Single(await _db.Emails.SearchIdsAsync("cached"));
         await _db.Emails.IntegrityCheckAsync();

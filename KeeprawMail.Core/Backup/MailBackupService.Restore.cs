@@ -19,18 +19,18 @@ public sealed partial class MailBackupService
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
                     INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid,
-                        PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, IsLocal)
+                        PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal)
                     VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid,
-                        $PreviewState, $PreviewAttempts, $PreviewNextRetryAt, $PreviewAlgo, $PreviewDiag, $BodySize, $BodyState, $BodyError, $IsLocal)
+                        $PreviewState, $PreviewAttempts, $PreviewNextRetryAt, $PreviewAlgo, $PreviewDiag, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject=excluded.Subject, SenderName=excluded.SenderName, SenderAddress=excluded.SenderAddress, Date=excluded.Date,
                         Snippet=excluded.Snippet, BodyLocalPath=excluded.BodyLocalPath, IsRead=excluded.IsRead, Mailbox=excluded.Mailbox,
                         AccountId=excluded.AccountId, IsStarred=excluded.IsStarred, ImapUid=excluded.ImapUid,
                         PreviewState=excluded.PreviewState, PreviewAttempts=excluded.PreviewAttempts, PreviewNextRetryAt=excluded.PreviewNextRetryAt,
                         PreviewAlgo=excluded.PreviewAlgo, PreviewDiag=excluded.PreviewDiag, BodySize=excluded.BodySize,
-                        BodyState=excluded.BodyState, BodyError=excluded.BodyError, IsLocal=excluded.IsLocal";
+                        BodyState=excluded.BodyState, BodyError=excluded.BodyError, Recipients=excluded.Recipients, Cc=excluded.Cc, IsLocal=excluded.IsLocal";
                 var p = new Dictionary<string, SqliteParameter>(StringComparer.Ordinal);
-                foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$ImapUid", "$PreviewState", "$PreviewAttempts", "$PreviewNextRetryAt", "$PreviewAlgo", "$PreviewDiag", "$BodySize", "$BodyState", "$BodyError", "$IsLocal" })
+                foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$ImapUid", "$PreviewState", "$PreviewAttempts", "$PreviewNextRetryAt", "$PreviewAlgo", "$PreviewDiag", "$BodySize", "$BodyState", "$BodyError", "$Recipients", "$Cc", "$IsLocal" })
                     p[name] = AddParameter(cmd, name);
 
                 foreach (var e in emails)
@@ -71,6 +71,8 @@ public sealed partial class MailBackupService
                     p["$BodySize"].Value = bodySize;
                     p["$BodyState"].Value = (long)bodyState;
                     p["$BodyError"].Value = bodyError ?? (object)DBNull.Value;
+                    p["$Recipients"].Value = e.Recipients;
+                    p["$Cc"].Value = e.Cc;
                     p["$IsLocal"].Value = e.IsLocal ? 1 : 0;
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }

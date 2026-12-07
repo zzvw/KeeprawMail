@@ -1,5 +1,6 @@
 using KeeprawMail.Core.Auth;
 using KeeprawMail.Core.Networking;
+using KeeprawMail.Core.Search;
 using KeeprawMail.Core.Security;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
@@ -55,7 +56,7 @@ public class AccountDeletionTests : IDisposable
                     "From: Sender <s@example.test>\r\n"
                     + $"Subject: subject{id}x{i}\r\n"
                     + "Content-Type: text/html\r\n\r\n"
-                    + $"<p>body {id} {i}</p>");
+                    + $"<p>body {id} {i} snippet{id}</p>");
                 var path = await new RawMailStore(_cache).WriteMessageAsync(id, "INBOX", uid, raw);
                 list.Add(new StoredEmail
                 {
@@ -66,6 +67,7 @@ public class AccountDeletionTests : IDisposable
             }
             await Emails.SaveAsync(list);
         }
+        await new MailSearchIndexer(Cs).ProcessPendingAsync();
         return repo;
     }
 
@@ -216,7 +218,14 @@ public class AccountDeletionTests : IDisposable
     {
         await SeedAsync(("qq", "qq@example.test", 1));
         var e = Assert.Single(await Emails.GetForAccountAsync("qq"));
-        await Emails.SaveAsync([e with { Subject = "renamed", Snippet = "fresh" }]);
+        var raw = System.Text.Encoding.UTF8.GetBytes(
+            "From: Sender <s@example.test>\r\n"
+            + "Subject: renamed\r\n"
+            + "Content-Type: text/html\r\n\r\n"
+            + "<p>fresh</p>");
+        await File.WriteAllBytesAsync(e.BodyLocalPath, raw);
+        await Emails.UpdateRawMessageAsync(e.Id, e.BodyLocalPath, raw.LongLength, "fresh");
+        await new MailSearchIndexer(Cs).ProcessPendingAsync();
 
         Assert.Single(await Emails.SearchIdsAsync("fresh"));
         Assert.Empty(await Emails.SearchIdsAsync("snippetqq"));

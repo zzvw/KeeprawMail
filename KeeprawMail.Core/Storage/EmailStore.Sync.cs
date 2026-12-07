@@ -59,15 +59,17 @@ public sealed partial class EmailStore
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
-                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState)
-                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0, $Size, 0)
+                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, Recipients, Cc)
+                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0, $Size, 0, $Recipients, $Cc)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                         Date = excluded.Date, IsRead = excluded.IsRead, IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid,
+                        Recipients = excluded.Recipients, Cc = excluded.Cc,
                         BodySize = CASE WHEN BodyState = 1 THEN BodySize ELSE excluded.BodySize END
                     WHERE Subject IS NOT excluded.Subject OR SenderName IS NOT excluded.SenderName
                        OR SenderAddress IS NOT excluded.SenderAddress OR Date IS NOT excluded.Date
                        OR IsRead IS NOT excluded.IsRead OR IsStarred IS NOT excluded.IsStarred OR ImapUid IS NOT excluded.ImapUid
+                       OR IFNULL(Recipients, '') IS NOT excluded.Recipients OR IFNULL(Cc, '') IS NOT excluded.Cc
                        OR (BodyState <> 1 AND BodySize IS NOT excluded.BodySize)";
                 var pId = cmd.Parameters.Add("$Id", SqliteType.Text);
                 var pSubject = cmd.Parameters.Add("$Subject", SqliteType.Text);
@@ -78,6 +80,8 @@ public sealed partial class EmailStore
                 var pStar = cmd.Parameters.Add("$IsStarred", SqliteType.Integer);
                 var pUid = cmd.Parameters.Add("$Uid", SqliteType.Integer);
                 var pSize = cmd.Parameters.Add("$Size", SqliteType.Integer);
+                var pRecipients = cmd.Parameters.Add("$Recipients", SqliteType.Text);
+                var pCc = cmd.Parameters.Add("$Cc", SqliteType.Text);
                 cmd.Parameters.AddWithValue("$Mailbox", mailboxName);
                 cmd.Parameters.AddWithValue("$AccountId", accountId);
                 foreach (var m in messages)
@@ -91,6 +95,8 @@ public sealed partial class EmailStore
                     pStar.Value = m.IsFlagged ? 1 : 0;
                     pUid.Value = (long)m.Uid;
                     pSize.Value = m.Size;
+                    pRecipients.Value = m.Recipients ?? "";
+                    pCc.Value = m.Cc ?? "";
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }

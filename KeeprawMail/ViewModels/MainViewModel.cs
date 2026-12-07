@@ -33,7 +33,8 @@ namespace KeeprawMail.ViewModels
                 if (_listMode != ListMode.Inbox && !_searchRunning) RaiseSearchUiChanged();
             };
             
-            // 从数据库加载邮件
+            // 从数据库加载邮件；同时启动完整正文索引后台队列（迁移 / 新邮件 / 新下载都会经过这个队列）
+            StartSearchIndexer();
             _ = LoadLocalEmailsAsync();
         }
 
@@ -263,6 +264,7 @@ namespace KeeprawMail.ViewModels
         private Core.Sync.AccountSyncService? _syncService;
         private Core.Sync.RawMessageDownloader? _rawDownloader;
         private Core.Sync.FullDownloadService? _downloadService;
+        private bool _searchIndexerStarted;
         private bool _startupDownloadsScheduled;
         private readonly System.Threading.SynchronizationContext? _uiContext;
         private readonly System.Collections.Generic.Dictionary<string, Core.Sync.FullDownloadProgress> _downloadStates = new();
@@ -297,6 +299,52 @@ namespace KeeprawMail.ViewModels
                 _downloadService = service;
                 return service;
             }
+        }
+
+
+        /// <summary>后台处理完整正文索引队列；失败写状态栏，不用 Debug.WriteLine 吞掉。</summary>
+        private void StartSearchIndexer()
+        {
+            if (_searchIndexerStarted) return;
+            _searchIndexerStarted = true;
+            _ = Task.Run(async () =>
+            {
+                var lastError = string.Empty;
+                while (true)
+                {
+                    try
+                    {
+                        var progress = await _databaseContext.CreateSearchIndexer().ProcessPendingAsync();
+                        if (progress.Failed > 0)
+                        {
+                            var detail = progress.ErrorSummary.Length == 0 ? "" : $"（{progress.ErrorSummary}）";
+                            var message = $"有 {progress.Failed} 封邮件暂时无法建立全文索引{detail}，搜索结果可能不全。";
+                            if (!string.Equals(lastError, message, System.StringComparison.Ordinal))
+                            {
+                                lastError = message;
+                                void Show(object? _) => StatusMessage = message;
+                                if (_uiContext != null) _uiContext.Post(Show, null); else Show(null);
+                            }
+                        }
+                        else
+                        {
+                            lastError = string.Empty;
+                        }
+                    }
+                    catch (System.Exception ex)
+                    {
+                        var message = $"全文索引建立失败：{ex.Message}";
+                        if (!string.Equals(lastError, message, System.StringComparison.Ordinal))
+                        {
+                            lastError = message;
+                            DiagnosticLog.Write("search", $"indexer failed: {ex.GetType().Name}: {ex.Message}");
+                            void Show(object? _) => StatusMessage = message;
+                            if (_uiContext != null) _uiContext.Post(Show, null); else Show(null);
+                        }
+                    }
+                    await Task.Delay(1000);
+                }
+            });
         }
 
         /// <summary>
@@ -529,7 +577,7 @@ namespace KeeprawMail.ViewModels
 
         public string SearchEmptyText => _listMode == ListMode.SearchError
             ? "无法搜索：请修改搜索内容后按 Enter。"
-            : "没有找到匹配的邮件。\n搜索范围：已同步到本机的主题、发件人和邮件摘要（不含未下载的完整正文和附件）。";
+            : "没有找到匹配的邮件。\n搜索范围：已同步到本机的主题、发件人、收件人、抄送、完整正文和附件文件名。";
 
         public Microsoft.UI.Xaml.Visibility LoadMoreVisibility =>
             _listMode == ListMode.Search && !_searchRunning && Emails.Count < _searchTotal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -597,11 +645,11 @@ namespace KeeprawMail.ViewModels
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || !ReferenceEquals(_activeSearch, query) || _listMode != ListMode.Search)
                     return; // 已被更新的搜索 / 清除搜索取代
 
-                var (items, total) = result.Value;
+                var (items, total, indexing) = result.Value;
                 ReplaceEmails(items, labelLocation: true);
                 _searchTotal = total;
                 _searchRunning = false;
-                _searchMessage = DescribeSearch(query, Emails.Count, total);
+                _searchMessage = DescribeSearch(query, Emails.Count, total, indexing);
                 if (updateStatus) StatusMessage = total == 0 ? $"没有找到与“{query.RawText}”匹配的邮件" : $"本地搜索完成：共 {total} 封";
             }
             catch (System.Exception ex)
@@ -633,7 +681,7 @@ namespace KeeprawMail.ViewModels
                 var result = await pending;
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || !ReferenceEquals(_activeSearch, query) || _listMode != ListMode.Search)
                     return;
-                var (items, total) = result.Value;
+                var (items, total, indexing) = result.Value;
                 var existing = new System.Collections.Generic.HashSet<string>(Emails.Select(e => e.Id));
                 foreach (var email in items)
                 {
@@ -643,7 +691,7 @@ namespace KeeprawMail.ViewModels
                 }
                 _searchTotal = total;
                 _searchRunning = false;
-                _searchMessage = DescribeSearch(query, Emails.Count, total);
+                _searchMessage = DescribeSearch(query, Emails.Count, total, indexing);
                 StatusMessage = $"已显示 {Emails.Count} / {total} 封";
             }
             catch (System.Exception ex)
@@ -699,10 +747,13 @@ namespace KeeprawMail.ViewModels
             ShowSearchError(message);
         }
 
-        private static string DescribeSearch(Core.Search.MailSearchQuery query, int shown, int total) =>
-            total == 0 ? $"“{query.RawText}”：没有匹配的邮件"
-            : shown < total ? $"“{query.RawText}”：共 {total} 封，已显示最新的 {shown} 封"
-            : $"“{query.RawText}”：共 {total} 封";
+        private static string DescribeSearch(Core.Search.MailSearchQuery query, int shown, int total, bool indexing)
+        {
+            var text = total == 0 ? $"“{query.RawText}”：没有匹配的邮件"
+                : shown < total ? $"“{query.RawText}”：共 {total} 封，已显示最新的 {shown} 封"
+                : $"“{query.RawText}”：共 {total} 封";
+            return indexing ? text + "；索引建立中，结果可能不全" : text;
+        }
 
         /// <summary>
         /// 删除选中邮件

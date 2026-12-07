@@ -1,3 +1,4 @@
+using KeeprawMail.Core.Imap;
 using KeeprawMail.Core.Reading;
 using Microsoft.Data.Sqlite;
 using MimeKit;
@@ -38,6 +39,8 @@ public sealed class RawMailRebuilder
                 Subject = message.Subject ?? "(No Subject)",
                 SenderName = from?.Name ?? "",
                 SenderAddress = from?.Address ?? "",
+                Recipients = AddressListFormatter.Flatten(message.To),
+                Cc = AddressListFormatter.Flatten(message.Cc),
                 Date = message.Date,
                 Snippet = content.Snippet,
                 BodyLocalPath = file.Path,

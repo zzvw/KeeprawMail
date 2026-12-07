@@ -505,7 +505,7 @@ public sealed partial class MailBackupService
         using var c = OpenReadOnly(dbPath);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT Id, Subject, SenderName, SenderAddress, Date, Snippet, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, IFNULL(IsLocal,0) FROM Emails";
+        cmd.CommandText = @"SELECT Id, Subject, SenderName, SenderAddress, Date, Snippet, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IFNULL(IsLocal,0) FROM Emails";
         using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -530,7 +530,9 @@ public sealed partial class MailBackupService
                 BodySize = r.IsDBNull(16) ? 0 : r.GetInt64(16),
                 BodyState = r.IsDBNull(17) ? MailDownloadState.Pending : (MailDownloadState)r.GetInt64(17),
                 BodyError = r.IsDBNull(18) ? "" : r.GetString(18),
-                IsLocal = !r.IsDBNull(19) && r.GetInt64(19) == 1,
+                Recipients = r.IsDBNull(19) ? "" : r.GetString(19),
+                Cc = r.IsDBNull(20) ? "" : r.GetString(20),
+                IsLocal = !r.IsDBNull(21) && r.GetInt64(21) == 1,
             });
         }
         return list;

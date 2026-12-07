@@ -8,6 +8,12 @@ public sealed record RemoteMessage(uint Uid, string Subject, string SenderName, 
 {
     /// <summary>服务器报告的 RFC822.SIZE；服务器未提供时为 0。</summary>
     public long Size { get; init; }
+
+    /// <summary>收件人姓名与邮箱的平铺文本。</summary>
+    public string Recipients { get; init; } = "";
+
+    /// <summary>抄送姓名与邮箱的平铺文本。</summary>
+    public string Cc { get; init; } = "";
 }
 
 /// <summary>一封邮件当前的 Flags。</summary>

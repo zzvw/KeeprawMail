@@ -235,6 +235,9 @@ namespace KeeprawMail.Data
         /// <summary>每账号、每文件夹的同步状态存储。</summary>
         public MailboxSyncStateStore CreateSyncStateStore() => new(ConnectionString);
 
+        /// <summary>完整正文搜索索引器（后台队列在 SQLite 中，进程重启后继续）。</summary>
+        public KeeprawMail.Core.Search.MailSearchIndexer CreateSearchIndexer() => new(ConnectionString);
+
         /// <summary>
         /// 批量保存邮件（UPSERT，FTS 由触发器同步）。
         /// </summary>
@@ -274,11 +277,11 @@ namespace KeeprawMail.Data
         /// 本地邮件搜索（所有账号、所有已同步文件夹）。只读本地 SQLite，不连接邮件服务器。
         /// 一次查询直接返回一页邮件记录（实现见 Core.Storage.EmailStore.SearchAsync）。
         /// </summary>
-        public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount)> SearchEmailsAsync(
+        public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount, bool IsIndexBuilding)> SearchEmailsAsync(
             KeeprawMail.Core.Search.MailSearchQuery query, int limit, int offset, System.Threading.CancellationToken cancellationToken = default)
         {
             var page = await Emails.SearchAsync(query, limit, offset, cancellationToken);
-            return (page.Items.Select(ToModel).ToList(), page.TotalCount);
+            return (page.Items.Select(ToModel).ToList(), page.TotalCount, page.IsIndexBuilding);
         }
 
         private static Models.EmailMessage ToModel(StoredEmail r) => new()
@@ -287,6 +290,8 @@ namespace KeeprawMail.Data
             Subject = r.Subject,
             SenderName = r.SenderName,
             SenderAddress = r.SenderAddress,
+            Recipients = r.Recipients,
+            Cc = r.Cc,
             Date = r.Date,
             Snippet = r.Snippet,
             BodyLocalPath = r.BodyLocalPath,
@@ -300,6 +305,8 @@ namespace KeeprawMail.Data
             BodyState = r.BodyState,
             BodyError = r.BodyError,
             IsLocal = r.IsLocal,
+            SearchContext = r.SearchContext,
+            SearchHighlights = r.SearchHighlights,
         };
 
         /// <summary>
