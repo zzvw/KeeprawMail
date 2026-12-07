@@ -1,4 +1,5 @@
 using KeeprawMail.Core.Imap;
+using KeeprawMail.Core.Search;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
 using Microsoft.Data.Sqlite;
@@ -129,6 +130,7 @@ public class UnifiedInboxTests : IAsyncLifetime
         Assert.Equal(trashBody, trash!.BodyLocalPath);
         Assert.Equal("in trash snippet", trash.Snippet);
         Assert.True(File.Exists(trashBody));
+        await new MailSearchIndexer(_db.Cs).ProcessPendingAsync();
         Assert.Contains(trashId, await _db.Emails.SearchIdsAsync("trash")); // FTS 仍包含隐藏文件夹的邮件（未来搜索 / 文件夹视图）
 
         // 再同步一次：隐藏文件夹的数据、游标、正文缓存都不变

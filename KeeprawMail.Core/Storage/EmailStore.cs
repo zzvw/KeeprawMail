@@ -9,6 +9,10 @@ public sealed record StoredEmail
     public string Subject { get; init; } = "";
     public string SenderName { get; init; } = "";
     public string SenderAddress { get; init; } = "";
+    /// <summary>收件人姓名与邮箱的平铺文本（多个用逗号分隔）。</summary>
+    public string Recipients { get; init; } = "";
+    /// <summary>抄送姓名与邮箱的平铺文本（多个用逗号分隔）。</summary>
+    public string Cc { get; init; } = "";
     public DateTimeOffset Date { get; init; }
     public string Snippet { get; init; } = "";
     public string BodyLocalPath { get; init; } = "";
@@ -31,6 +35,11 @@ public sealed record StoredEmail
 
     /// <summary>最近一次完整下载失败的用户可读原因（不含邮件内容）。</summary>
     public string BodyError { get; init; } = "";
+
+    /// <summary>搜索时命中处的上下文（不写入数据库）。</summary>
+    public string SearchContext { get; init; } = "";
+    /// <summary>搜索上下文中的命中范围（UTF-16 字符偏移；不写入数据库）。</summary>
+    public IReadOnlyList<KeeprawMail.Core.Search.SearchHighlight> SearchHighlights { get; init; } = Array.Empty<KeeprawMail.Core.Search.SearchHighlight>();
 }
 
 /// <summary>原始 .eml 下载状态（Emails.BodyState，INTEGER）。</summary>
@@ -100,9 +109,10 @@ public static class MailStoreSchema
     ///       旧的 Failed 清除退避立即重试；有正文缓存的旧 NoText 保持原状，由预览任务从本地缓存零网络重新生成摘要（PreviewAlgo &lt; 当前版本的行，只做一次）。
     ///  * 6：Emails 增加 BodySize / BodyState / BodyError。升级到 v6 时清空旧的 .html 正文缓存路径引用（文件本身不删除），
     ///       因为那些文件只含提取后的 HTML，不是可重建索引的原始邮件；已有 Snippet 保留，完整 .eml 下载后会重新生成。
+    ///  * 7：Emails 增加 Recipients / Cc，新增完整正文搜索文档表、FTS 表与后台索引队列；已有邮件入队重建索引。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -126,33 +136,85 @@ public static class MailStoreSchema
             BodySize INTEGER NOT NULL DEFAULT 0,
             BodyState INTEGER NOT NULL DEFAULT 0,
             BodyError TEXT,
+            Recipients TEXT,
+            Cc TEXT,
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
-    private const string FtsSql = @"
-        CREATE VIRTUAL TABLE IF NOT EXISTS Emails_FTS USING fts5(
-            Subject, SenderName, SenderAddress, Snippet,
-            content='Emails', content_rowid='rowid'
+    /// <summary>完整正文搜索的文档表。正文原文只用于本地索引与命中上下文；索引列保存已经 CJK 二字切分后的文本。</summary>
+    public const string SearchDocumentsTableSql = @"
+        CREATE TABLE IF NOT EXISTS EmailSearchDocuments (
+            EmailId TEXT PRIMARY KEY,
+            SubjectIndex TEXT NOT NULL,
+            SenderIndex TEXT NOT NULL,
+            RecipientIndex TEXT NOT NULL,
+            CcIndex TEXT NOT NULL,
+            BodyIndex TEXT NOT NULL,
+            AttachmentIndex TEXT NOT NULL,
+            BodyText TEXT NOT NULL,
+            AttachmentNames TEXT NOT NULL,
+            RecipientText TEXT NOT NULL,
+            CcText TEXT NOT NULL,
+            HasAttachment INTEGER NOT NULL DEFAULT 0,
+            MetadataKey TEXT NOT NULL,
+            BodyKey TEXT NOT NULL,
+            IndexedAt TEXT NOT NULL,
+            FOREIGN KEY(EmailId) REFERENCES Emails(Id) ON DELETE CASCADE
         );";
 
-    private const string InsertTriggerSql = @"
-        CREATE TRIGGER IF NOT EXISTS Emails_ai AFTER INSERT ON Emails BEGIN
-            INSERT INTO Emails_FTS(rowid, Subject, SenderName, SenderAddress, Snippet)
-            VALUES (new.rowid, new.Subject, new.SenderName, new.SenderAddress, new.Snippet);
+    public const string SearchFtsSql = @"
+        CREATE VIRTUAL TABLE IF NOT EXISTS EmailSearchDocuments_FTS USING fts5(
+            SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex,
+            content='EmailSearchDocuments', content_rowid='rowid'
+        );";
+
+    private const string SearchInsertTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS EmailSearchDocuments_ai AFTER INSERT ON EmailSearchDocuments BEGIN
+            INSERT INTO EmailSearchDocuments_FTS(rowid, SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex)
+            VALUES (new.rowid, new.SubjectIndex, new.SenderIndex, new.RecipientIndex, new.CcIndex, new.BodyIndex, new.AttachmentIndex);
         END;";
 
-    private const string DeleteTriggerSql = @"
-        CREATE TRIGGER IF NOT EXISTS Emails_ad AFTER DELETE ON Emails BEGIN
-            INSERT INTO Emails_FTS(Emails_FTS, rowid, Subject, SenderName, SenderAddress, Snippet)
-            VALUES('delete', old.rowid, old.Subject, old.SenderName, old.SenderAddress, old.Snippet);
+    private const string SearchDeleteTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS EmailSearchDocuments_ad AFTER DELETE ON EmailSearchDocuments BEGIN
+            INSERT INTO EmailSearchDocuments_FTS(EmailSearchDocuments_FTS, rowid, SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex)
+            VALUES('delete', old.rowid, old.SubjectIndex, old.SenderIndex, old.RecipientIndex, old.CcIndex, old.BodyIndex, old.AttachmentIndex);
         END;";
 
-    private const string UpdateTriggerSql = @"
-        CREATE TRIGGER IF NOT EXISTS Emails_au AFTER UPDATE OF Subject, SenderName, SenderAddress, Snippet ON Emails BEGIN
-            INSERT INTO Emails_FTS(Emails_FTS, rowid, Subject, SenderName, SenderAddress, Snippet)
-            VALUES('delete', old.rowid, old.Subject, old.SenderName, old.SenderAddress, old.Snippet);
-            INSERT INTO Emails_FTS(rowid, Subject, SenderName, SenderAddress, Snippet)
-            VALUES (new.rowid, new.Subject, new.SenderName, new.SenderAddress, new.Snippet);
+    private const string SearchUpdateTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS EmailSearchDocuments_au AFTER UPDATE OF SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex ON EmailSearchDocuments BEGIN
+            INSERT INTO EmailSearchDocuments_FTS(EmailSearchDocuments_FTS, rowid, SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex)
+            VALUES('delete', old.rowid, old.SubjectIndex, old.SenderIndex, old.RecipientIndex, old.CcIndex, old.BodyIndex, old.AttachmentIndex);
+            INSERT INTO EmailSearchDocuments_FTS(rowid, SubjectIndex, SenderIndex, RecipientIndex, CcIndex, BodyIndex, AttachmentIndex)
+            VALUES (new.rowid, new.SubjectIndex, new.SenderIndex, new.RecipientIndex, new.CcIndex, new.BodyIndex, new.AttachmentIndex);
+        END;";
+
+    /// <summary>等待进入完整正文索引的邮件。索引器成功一封删一行，重建期间搜索仍可用但结果可能不全。</summary>
+    public const string SearchIndexQueueTableSql = @"
+        CREATE TABLE IF NOT EXISTS EmailSearchIndexQueue (
+            EmailId TEXT PRIMARY KEY,
+            QueuedAt TEXT NOT NULL,
+            QueueVersion INTEGER NOT NULL DEFAULT 0,
+            LastError TEXT
+        );";
+
+    private const string QueueInsertTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS Emails_search_queue_ai AFTER INSERT ON Emails BEGIN
+            INSERT INTO EmailSearchIndexQueue(EmailId, QueuedAt, QueueVersion, LastError)
+            SELECT new.Id, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, NULL WHERE NOT EXISTS (SELECT 1 FROM EmailSearchIndexQueue WHERE EmailId = new.Id);
+            UPDATE EmailSearchIndexQueue SET QueuedAt = strftime('%Y-%m-%dT%H:%M:%fZ','now'), QueueVersion = QueueVersion + 1, LastError = NULL WHERE EmailId = new.Id;
+        END;";
+
+    private const string QueueUpdateTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS Emails_search_queue_au AFTER UPDATE OF Subject, SenderName, SenderAddress, Recipients, Cc, Snippet, BodyLocalPath, BodySize, BodyState ON Emails BEGIN
+            INSERT INTO EmailSearchIndexQueue(EmailId, QueuedAt, QueueVersion, LastError)
+            SELECT new.Id, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 0, NULL WHERE NOT EXISTS (SELECT 1 FROM EmailSearchIndexQueue WHERE EmailId = new.Id);
+            UPDATE EmailSearchIndexQueue SET QueuedAt = strftime('%Y-%m-%dT%H:%M:%fZ','now'), QueueVersion = QueueVersion + 1, LastError = NULL WHERE EmailId = new.Id;
+        END;";
+
+    private const string QueueDeleteTriggerSql = @"
+        CREATE TRIGGER IF NOT EXISTS Emails_search_queue_ad AFTER DELETE ON Emails BEGIN
+            DELETE FROM EmailSearchIndexQueue WHERE EmailId = old.Id;
+            DELETE FROM EmailSearchDocuments WHERE EmailId = old.Id;
         END;";
 
     public const string PendingCleanupTableSql = @"
@@ -232,7 +294,7 @@ public static class MailStoreSchema
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, FtsSql, InsertTriggerSql, DeleteTriggerSql, UpdateTriggerSql, PendingCleanupTableSql })
+        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = sql;
@@ -261,13 +323,7 @@ public static class MailStoreSchema
             version = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
         }
 
-        // ---- v2：重建 FTS（只在从更早版本升级时执行一次）----
-        if (version < 2)
-        {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO Emails_FTS(Emails_FTS) VALUES('rebuild');";
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
+        // v7 起旧的四列 Emails_FTS 被完整正文索引取代；旧库在下面迁移时删除它。
 
         // ---- v3：ImapUid 列 + 索引 + 同步状态表（每一步幂等，每次启动都检查）----
         using (var tx = c.BeginTransaction())
@@ -308,6 +364,18 @@ public static class MailStoreSchema
                 await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodyError TEXT", ct).ConfigureAwait(false);
             if (version < 6)
                 await ExecAsync(c, tx, ClearLegacyHtmlBodyPathsSql, ct).ConfigureAwait(false);
+
+            // ---- v7：完整正文搜索。收件人 / 抄送进入邮件索引；已有邮件全部进入后台索引队列，迁移本身不解析大正文 ----
+            if (!cols.Contains("Recipients"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN Recipients TEXT", ct).ConfigureAwait(false);
+            if (!cols.Contains("Cc"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN Cc TEXT", ct).ConfigureAwait(false);
+            if (version < 7)
+                await ExecAsync(c, tx, "INSERT OR IGNORE INTO EmailSearchIndexQueue(EmailId, QueuedAt, QueueVersion) SELECT Id, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 1 FROM Emails", ct).ConfigureAwait(false);
+            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_ai", ct).ConfigureAwait(false);
+            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_ad", ct).ConfigureAwait(false);
+            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_au", ct).ConfigureAwait(false);
+            await ExecAsync(c, tx, "DROP TABLE IF EXISTS Emails_FTS", ct).ConfigureAwait(false);
 
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
@@ -350,7 +418,7 @@ public sealed partial class EmailStore
     /// <summary>与 <see cref="DefaultListFilterSql"/> 相同的规则（C# 侧判断用）。</summary>
     public static bool IsDefaultListMailbox(string? mailbox) => string.Equals(mailbox, "INBOX", StringComparison.OrdinalIgnoreCase);
 
-    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError";
+    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError, Recipients, Cc";
 
     public async Task SaveAsync(IEnumerable<StoredEmail> emails, CancellationToken ct = default)
     {
@@ -361,15 +429,16 @@ public sealed partial class EmailStore
         cmd.Transaction = tx;
         cmd.CommandText = $@"
             INSERT INTO Emails ({Columns})
-            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError)
+            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc)
             ON CONFLICT(Id) DO UPDATE SET
                 Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                 Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                 IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId, IsStarred = excluded.IsStarred,
                 ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
-                BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError";
+                BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError,
+                Recipients = excluded.Recipients, Cc = excluded.Cc";
         var p = new Dictionary<string, SqliteParameter>();
-        foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred" })
+        foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$Recipients", "$Cc" })
             p[name] = cmd.Parameters.Add(name, SqliteType.Text);
         p["$ImapUid"] = cmd.Parameters.Add("$ImapUid", SqliteType.Integer);
         p["$PreviewState"] = cmd.Parameters.Add("$PreviewState", SqliteType.Integer);
@@ -383,6 +452,8 @@ public sealed partial class EmailStore
             p["$Subject"].Value = e.Subject ?? "";
             p["$SenderName"].Value = e.SenderName ?? "";
             p["$SenderAddress"].Value = e.SenderAddress ?? "";
+            p["$Recipients"].Value = e.Recipients ?? "";
+            p["$Cc"].Value = e.Cc ?? "";
             p["$Date"].Value = e.Date.ToString("o");
             p["$Snippet"].Value = e.Snippet ?? "";
             p["$BodyLocalPath"].Value = e.BodyLocalPath ?? "";
@@ -443,7 +514,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT e.Id FROM Emails_FTS f JOIN Emails e ON e.rowid = f.rowid WHERE Emails_FTS MATCH $Q";
+        cmd.CommandText = "SELECT d.EmailId FROM EmailSearchDocuments_FTS f JOIN EmailSearchDocuments d ON d.rowid = f.rowid WHERE EmailSearchDocuments_FTS MATCH $Q";
         cmd.Parameters.AddWithValue("$Q", query);
         var ids = new List<string>();
         using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -457,7 +528,7 @@ public sealed partial class EmailStore
         using var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO Emails_FTS(Emails_FTS, rank) VALUES('integrity-check', 1)";
+        cmd.CommandText = "INSERT INTO EmailSearchDocuments_FTS(EmailSearchDocuments_FTS, rank) VALUES('integrity-check', 1)";
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
@@ -487,6 +558,8 @@ public sealed partial class EmailStore
                 BodySize = r.IsDBNull(13) ? 0 : r.GetInt64(13),
                 BodyState = r.IsDBNull(14) ? MailDownloadState.Pending : (r.GetInt64(14) is >= 0 and <= 3 ? (MailDownloadState)r.GetInt64(14) : MailDownloadState.Pending),
                 BodyError = r.IsDBNull(15) ? "" : r.GetString(15),
+                Recipients = r.IsDBNull(16) ? "" : r.GetString(16),
+                Cc = r.IsDBNull(17) ? "" : r.GetString(17),
             });
         }
         return list;

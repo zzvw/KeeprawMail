@@ -278,6 +278,16 @@ public static partial class SnippetBuilder
 
     public static string FromBody(string body, bool isHtml, bool truncated)
     {
+        var text = ToPlainText(body, isHtml, truncated);
+        if (text.Length <= MaxLength) return text;
+        var cut = MaxLength;
+        if (char.IsHighSurrogate(text[cut - 1])) cut--;
+        return text[..cut].TrimEnd();
+    }
+
+    /// <summary>把正文转成全文索引使用的完整纯文本（不截断）。HTML 标签、脚本和样式不进入索引。</summary>
+    public static string ToPlainText(string body, bool isHtml, bool truncated = false)
+    {
         if (string.IsNullOrEmpty(body)) return "";
         var text = body;
         if (isHtml)
@@ -288,11 +298,7 @@ public static partial class SnippetBuilder
         }
         text = InvisibleRegex().Replace(text, "");
         text = ControlRegex().Replace(text, " ");
-        text = SpaceRegex().Replace(text, " ").Trim();
-        if (text.Length <= MaxLength) return text;
-        var cut = MaxLength;
-        if (char.IsHighSurrogate(text[cut - 1])) cut--;
-        return text[..cut].TrimEnd();
+        return SpaceRegex().Replace(text, " ").Trim();
     }
 
     [GeneratedRegex(@"&#?[A-Za-z0-9]{0,31}$")]

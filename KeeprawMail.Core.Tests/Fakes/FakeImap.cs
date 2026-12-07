@@ -10,6 +10,8 @@ public sealed class FakeMessage
     public string Subject { get; set; } = "";
     public string SenderName { get; set; } = "Sender";
     public string SenderAddress { get; set; } = "sender@example.test";
+    public string Recipients { get; set; } = "test@example.test";
+    public string Cc { get; set; } = "";
     public DateTimeOffset Date { get; set; } = DateTimeOffset.UnixEpoch;
     public bool Seen { get; set; }
     public bool Flagged { get; set; }
@@ -23,7 +25,8 @@ public sealed class FakeMessage
         if (Raw != null)
             return System.Text.Encoding.UTF8.GetBytes(Raw.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         var raw = "From: " + SenderName + " <" + SenderAddress + ">\r\n"
-            + "To: test@example.test\r\n"
+            + "To: " + Recipients + "\r\n"
+            + (Cc.Length == 0 ? "" : "Cc: " + Cc + "\r\n")
             + "Subject: " + Subject + "\r\n"
             + "Date: " + Date.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "\r\n"
             + "Content-Type: text/html; charset=utf-8\r\n\r\n"
@@ -178,7 +181,7 @@ public sealed class FakeImapSession : IImapMailSession
         lock (mb)
         {
             IReadOnlyList<RemoteMessage> r = uids.Where(mb.Messages.ContainsKey).Select(u => mb.Messages[u])
-                .Select(m => new RemoteMessage(m.Uid, m.Subject, m.SenderName, m.SenderAddress, m.Date, m.Seen, m.Flagged) { Size = m.RawBytes().LongLength }).ToList();
+                .Select(m => new RemoteMessage(m.Uid, m.Subject, m.SenderName, m.SenderAddress, m.Date, m.Seen, m.Flagged) { Size = m.RawBytes().LongLength, Recipients = m.Recipients, Cc = m.Cc }).ToList();
             Interlocked.Add(ref _server.MetadataMessages, r.Count);
             return Task.FromResult(r);
         }

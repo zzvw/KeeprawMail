@@ -53,7 +53,7 @@ jobs:
         run: |
           f=KeeprawMail.Core.Tests/bin/Release/net9.0/archive-reconcile-metrics.txt
           if [ -f "$f" ]; then cat "$f"; mkdir -p TestResults; cp "$f" TestResults/; else echo "::error::archive reconcile metrics file missing"; exit 1; fi
-      - name: Local search performance (PR6, measured)
+      - name: Local full-text search performance (measured)
         if: always()
         shell: bash
         run: |
