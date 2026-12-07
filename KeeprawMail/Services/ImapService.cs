@@ -76,74 +76,23 @@ namespace KeeprawMail.Services
         }
 
         /// <summary>
-        /// 获取需要同步的常用邮件文件夹。
-        /// </summary>
-        public Task<List<string>> GetFoldersToSyncAsync()
-        {
-            var folders = new List<string>();
-            if (_client.Inbox == null)
-                throw new MailSyncException(SyncStage.ListFolders, "服务器没有返回收件箱（INBOX）。");
-
-            AddFolderIfFound(folders, _client.Inbox);
-            AddSpecialFolderIfFound(folders, SpecialFolder.Sent);
-            AddSpecialFolderIfFound(folders, SpecialFolder.Drafts);
-            AddSpecialFolderIfFound(folders, SpecialFolder.Trash);
-            AddSpecialFolderIfFound(folders, SpecialFolder.Junk);
-            AddSpecialFolderIfFound(folders, SpecialFolder.Archive);
-
-            return Task.FromResult(folders);
-        }
-
-        /// <summary>
-        /// 把找到的文件夹加入同步列表，并避免重复。
-        /// </summary>
-        private static void AddFolderIfFound(List<string> folders, IMailFolder? folder)
-        {
-            if (folder == null)
-            {
-                return;
-            }
-
-            if (!folders.Any(x => x.Equals(folder.FullName, StringComparison.OrdinalIgnoreCase)))
-            {
-                folders.Add(folder.FullName);
-            }
-        }
-
-        /// <summary>
-        /// 尝试读取服务商标记过的特殊文件夹。
-        /// </summary>
-        private void AddSpecialFolderIfFound(List<string> folders, SpecialFolder specialFolder)
-        {
-            try
-            {
-                AddFolderIfFound(folders, _client.GetFolder(specialFolder));
-            }
-            catch (FolderNotFoundException)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ImapService] Special folder not found: {specialFolder}");
-            }
-            catch (NotSupportedException)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ImapService] Special folder not supported: {specialFolder}");
-            }
-        }
-
-        /// <summary>
         /// 为同步建立连接：连接 + TLS + 认证（统一代理与 TokenManager）→ 列举需要同步的文件夹 → 创建 UID 增量同步会话。
         /// 返回的会话释放时一并断开本连接。旧的 SyncHeadersAsync（按序号取最近 50 封）与按需正文下载已移除。
         /// </summary>
-        public static async Task<AccountSyncConnection> ConnectForSyncAsync(AccountProfile account, CancellationToken cancellationToken = default)
+        public static async Task<AccountSyncConnection> ConnectForSyncAsync(AccountProfile account, bool includeGmailAllMail, CancellationToken cancellationToken = default)
         {
             var service = new ImapService();
             try
             {
                 await service.ConnectAsync(account, cancellationToken);
+                var session = await service.CreateSessionAsync(cancellationToken);
 
-                List<string> folders;
+                IReadOnlyList<RemoteMailboxInfo> mailboxes;
                 try
                 {
-                    folders = await service.GetFoldersToSyncAsync();
+                    mailboxes = await session.ListMailboxesAsync(cancellationToken);
+                    if (!mailboxes.Any(m => m.Name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)))
+                        throw new MailSyncException(SyncStage.ListFolders, "服务器没有返回收件箱（INBOX）。");
                 }
                 catch (MailSyncException) { throw; }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -151,8 +100,8 @@ namespace KeeprawMail.Services
                     throw new MailSyncException(SyncStage.ListFolders, $"列举 {account.Email} 的文件夹失败：{ex.Message}", ex);
                 }
 
-                var session = await service.CreateSessionAsync(cancellationToken);
-                return new AccountSyncConnection(session, folders);
+                var folders = MailboxSyncPlan.SelectFolders(mailboxes, includeGmailAllMail);
+                return new AccountSyncConnection(session, folders, mailboxes);
             }
             catch
             {

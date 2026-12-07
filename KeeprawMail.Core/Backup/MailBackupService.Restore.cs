@@ -80,6 +80,12 @@ public sealed partial class MailBackupService
 
             foreach (var state in await ReadSyncStatesAsync(sourceDbPath, ct).ConfigureAwait(false))
                 await MailboxSyncStateStore.WriteAsync(c, tx, state, ct).ConfigureAwait(false);
+            using (var backfill = c.CreateCommand())
+            {
+                backfill.Transaction = tx;
+                backfill.CommandText = EmailStore.BackfillMailboxesFromEmailsSql;
+                await backfill.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
         catch

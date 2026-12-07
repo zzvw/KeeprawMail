@@ -27,6 +27,7 @@ namespace KeeprawMail.ViewModels
             // 在 UI 线程上构造：后台完整下载的进度通过它回到 UI 线程更新状态栏
             _uiContext = System.Threading.SynchronizationContext.Current;
             Emails = new ObservableCollection<EmailMessage>();
+            FolderItems = new ObservableCollection<FolderListItem>();
             // 列表增删（含删除命令）后刷新搜索空状态 / “加载更多”的可见性
             Emails.CollectionChanged += (_, _) =>
             {
@@ -43,6 +44,18 @@ namespace KeeprawMail.ViewModels
         /// </summary>
         [ObservableProperty]
         private ObservableCollection<EmailMessage> emails;
+
+        /// <summary>左侧文件夹面板：顶部“全部收件箱”，下面按账号分组。</summary>
+        [ObservableProperty]
+        private ObservableCollection<FolderListItem> folderItems = new();
+
+        /// <summary>文件夹面板当前选中的行。</summary>
+        [ObservableProperty]
+        private FolderListItem? selectedFolderItem;
+
+        /// <summary>搜索是否限定在当前列表范围（全部收件箱或所选文件夹）。</summary>
+        [ObservableProperty]
+        private bool searchOnlyCurrentFolder;
 
         /// <summary>
         /// 账号列表集合
@@ -113,6 +126,17 @@ namespace KeeprawMail.ViewModels
                 return;
             }
 
+            try
+            {
+                await LoadFolderPanelAsync();
+            }
+            catch (System.Exception ex)
+            {
+                StatusMessage = $"加载文件夹失败: {ex.Message}";
+                DiagnosticLog.Write("folders", $"load folder panel failed: {ex.GetType().Name}: {ex.Message}");
+                return;
+            }
+
             switch (_listMode)
             {
                 case ListMode.Search when _activeSearch != null:
@@ -126,6 +150,93 @@ namespace KeeprawMail.ViewModels
             }
         }
 
+        private Core.Storage.MailListScope _currentScope = Core.Storage.MailListScope.AllInboxes;
+
+        /// <summary>从数据库重读文件夹目录与未读数；文件夹改名 / 删除后这里反映最新状态。</summary>
+        private async Task LoadFolderPanelAsync()
+        {
+            var (mailboxes, unread) = await _databaseContext.GetFolderPanelDataAsync();
+            FolderItems.Clear();
+
+            var inboxUnread = unread.Where(x => x.Key.EndsWith("\nINBOX", System.StringComparison.OrdinalIgnoreCase)).Sum(x => x.Value);
+            var allInbox = new FolderListItem
+            {
+                Key = "all-inbox",
+                IsAllInbox = true,
+                DisplayName = "全部收件箱",
+                UnreadCount = inboxUnread,
+                ItemPadding = new Microsoft.UI.Xaml.Thickness(8, 6, 8, 6),
+            };
+            FolderItems.Add(allInbox);
+
+            foreach (var account in Accounts)
+            {
+                var rows = mailboxes.Where(m => m.AccountId == account.Id).ToList();
+                if (rows.Count == 0) continue;
+                FolderItems.Add(new FolderListItem
+                {
+                    Key = "account:" + account.Id,
+                    IsHeader = true,
+                    AccountId = account.Id,
+                    DisplayName = account.Email,
+                    ItemPadding = new Microsoft.UI.Xaml.Thickness(8, 10, 8, 4),
+                });
+                foreach (var mailbox in rows)
+                {
+                    unread.TryGetValue(account.Id + "\n" + mailbox.Name, out var count);
+                    FolderItems.Add(new FolderListItem
+                    {
+                        Key = account.Id + "\n" + mailbox.Name,
+                        AccountId = account.Id,
+                        Mailbox = mailbox.Name,
+                        DisplayName = EmailMessage.MailboxDisplayName(mailbox.Name),
+                        UnreadCount = count,
+                        ItemPadding = new Microsoft.UI.Xaml.Thickness(22, 5, 8, 5),
+                    });
+                }
+            }
+
+            var selected = FolderItems.FirstOrDefault(MatchesCurrentScope);
+            if (selected == null && !_currentScope.IsAllInboxes)
+            {
+                // 服务器上删除或改名后旧范围已不存在：回到“全部收件箱”，不能继续显示已消失文件夹的旧缓存。
+                _currentScope = Core.Storage.MailListScope.AllInboxes;
+                selected = allInbox;
+            }
+            SelectedFolderItem = selected ?? allInbox;
+        }
+
+        private bool MatchesCurrentScope(FolderListItem item)
+        {
+            if (_currentScope.IsAllInboxes) return item.IsAllInbox;
+            return item.IsFolder && !item.IsAllInbox
+                && item.AccountId == _currentScope.AccountId
+                && item.Mailbox == _currentScope.Mailbox;
+        }
+
+        /// <summary>点击左侧文件夹：清除搜索状态并显示该文件夹；点击“全部收件箱”恢复所有账号 INBOX。</summary>
+        public async Task SelectFolderAsync(FolderListItem item)
+        {
+            if (item.IsHeader) return;
+            var nextScope = item.IsAllInbox
+                ? Core.Storage.MailListScope.AllInboxes
+                : new Core.Storage.MailListScope(item.AccountId, item.Mailbox);
+            if (_listMode == ListMode.Inbox
+                && _currentScope.AccountId == nextScope.AccountId
+                && _currentScope.Mailbox == nextScope.Mailbox)
+                return;
+            _currentScope = nextScope;
+            SelectedFolderItem = item;
+            _listLoads.Invalidate();
+            _listMode = ListMode.Inbox;
+            _activeSearch = null;
+            _searchTotal = 0;
+            _searchRunning = false;
+            _searchMessage = string.Empty;
+            RaiseSearchUiChanged();
+            await LoadInboxAsync(updateStatus: true);
+        }
+
         /// <summary>
         /// 加载默认首页（统一收件箱：所有账号的 INBOX 第一页，按真实时间倒序；滚动到底部继续分页）。
         /// 经过 <see cref="_listLoads"/>：若加载期间用户开始了搜索，这次（较旧的）结果被丢弃，不会覆盖搜索结果。
@@ -136,7 +247,7 @@ namespace KeeprawMail.ViewModels
             {
                 // 重新读取 Windows 系统时区：用户切换时区后，刷新列表即按新时区显示时间
                 Core.Formatting.MailDateFormatter.RefreshSystemTimeZone();
-                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, 0, ct), ct));
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, 0, ct, _currentScope), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
 
@@ -455,6 +566,7 @@ namespace KeeprawMail.ViewModels
         private Task<AccountSyncReport> SyncAccountAsync(Models.AccountProfile account)
         {
             // Progress<T> 在 UI 线程上创建，回调回到 UI 线程更新状态栏
+            var inboxListRefreshed = false;
             var progress = new System.Progress<MailboxSyncProgress>(p =>
             {
                 StatusMessage = p.Phase switch
@@ -465,6 +577,12 @@ namespace KeeprawMail.ViewModels
                     MailboxSyncPhase.Reconcile => $"正在同步 {account.Email} / {p.Mailbox}：核对服务器已删除的邮件",
                     _ => $"正在同步 {account.Email} / {p.Mailbox}...",
                 };
+                // 首次同步有很多文件夹时，INBOX 一完成就先刷新列表；其它文件夹继续在后台同步。
+                if (!inboxListRefreshed && p.Phase == MailboxSyncPhase.Done && p.Mailbox.Equals("INBOX", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    inboxListRefreshed = true;
+                    _ = LoadLocalEmailsAsync(updateStatus: false);
+                }
             });
             return SyncThenStartDownloadAsync(account, progress);
         }
@@ -475,7 +593,11 @@ namespace KeeprawMail.ViewModels
         private async Task<AccountSyncReport> SyncThenStartDownloadAsync(Models.AccountProfile account, System.IProgress<MailboxSyncProgress> progress)
         {
             var report = await SyncService.SyncAsync(account.Id, account.Email,
-                ct => Services.ImapService.ConnectForSyncAsync(account, ct), progress);
+                async ct =>
+                {
+                    var includeAllMail = await App.SettingsService.GetIncludeGmailAllMailAsync(account.Id);
+                    return await Services.ImapService.ConnectForSyncAsync(account, includeAllMail, ct);
+                }, progress);
             if (report.Status != AccountSyncStatus.Failed)
                 ScheduleFullDownload(account.Id);
             return report;
@@ -520,7 +642,7 @@ namespace KeeprawMail.ViewModels
             try
             {
                 var offset = Emails.Count;
-                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct), ct));
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct, _currentScope), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
                 var (items, total) = result.Value;
@@ -579,7 +701,7 @@ namespace KeeprawMail.ViewModels
 
         public string SearchEmptyText => _listMode == ListMode.SearchError
             ? "无法搜索：请修改搜索内容后按 Enter。"
-            : "没有找到匹配的邮件。\n搜索范围：已同步到本机的主题、发件人、收件人、抄送、完整正文和附件文件名。";
+            : $"没有找到匹配的邮件。\n搜索范围：{(SearchOnlyCurrentFolder ? "当前文件夹中" : "全部已同步文件夹中")}已同步到本机的主题、发件人、收件人、抄送、完整正文和附件文件名。";
 
         public Microsoft.UI.Xaml.Visibility LoadMoreVisibility =>
             _listMode == ListMode.Search && !_searchRunning && Emails.Count < _searchTotal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -596,6 +718,13 @@ namespace KeeprawMail.ViewModels
             OnPropertyChanged(nameof(SearchEmptyText));
             OnPropertyChanged(nameof(LoadMoreVisibility));
             OnPropertyChanged(nameof(SearchProgressVisibility));
+        }
+
+        partial void OnSearchOnlyCurrentFolderChanged(bool value)
+        {
+            RaiseSearchUiChanged();
+            if (_listMode == ListMode.Search && _activeSearch != null)
+                _ = RunSearchAsync(_activeSearch, KeepLoadedSearchCount(), updateStatus: true);
         }
 
         /// <summary>搜索框被清空（含点击搜索框的 × 按钮）时恢复统一收件箱；输入过程中不会自动搜索，按 Enter 才搜索。</summary>
@@ -633,6 +762,8 @@ namespace KeeprawMail.ViewModels
         private int KeepLoadedSearchCount() =>
             System.Math.Clamp(System.Math.Max(SearchPageSize, Emails.Count), 1, Core.Storage.EmailStore.MaxSearchPageSize);
 
+        private Core.Storage.MailListScope? SearchScope => SearchOnlyCurrentFolder ? _currentScope : null;
+
         private async Task RunSearchAsync(Core.Search.MailSearchQuery query, int limit, bool updateStatus)
         {
             long requestVersion = 0;
@@ -641,7 +772,7 @@ namespace KeeprawMail.ViewModels
             if (updateStatus) StatusMessage = $"正在本地搜索“{query.RawText}”…";
             try
             {
-                var pending = _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.SearchEmailsAsync(query, limit, 0, ct), ct));
+                var pending = _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.SearchEmailsAsync(query, limit, 0, ct, SearchScope), ct));
                 requestVersion = _listLoads.Version;
                 var result = await pending;
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || !ReferenceEquals(_activeSearch, query) || _listMode != ListMode.Search)
@@ -678,7 +809,7 @@ namespace KeeprawMail.ViewModels
             RaiseSearchUiChanged();
             try
             {
-                var pending = _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.SearchEmailsAsync(query, SearchPageSize, offset, ct), ct));
+                var pending = _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.SearchEmailsAsync(query, SearchPageSize, offset, ct, SearchScope), ct));
                 requestVersion = _listLoads.Version;
                 var result = await pending;
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || !ReferenceEquals(_activeSearch, query) || _listMode != ListMode.Search)
@@ -708,7 +839,7 @@ namespace KeeprawMail.ViewModels
             }
         }
 
-        /// <summary>清除搜索，恢复默认首页（统一收件箱，仅 INBOX）。正在进行的搜索被作废。</summary>
+        /// <summary>清除搜索，回到当前文件夹的普通邮件列表。正在进行的搜索被作废。</summary>
         [RelayCommand]
         public async Task ClearSearchAsync()
         {
@@ -749,11 +880,12 @@ namespace KeeprawMail.ViewModels
             ShowSearchError(message);
         }
 
-        private static string DescribeSearch(Core.Search.MailSearchQuery query, int shown, int total, bool indexing)
+        private string DescribeSearch(Core.Search.MailSearchQuery query, int shown, int total, bool indexing)
         {
             var text = total == 0 ? $"“{query.RawText}”：没有匹配的邮件"
                 : shown < total ? $"“{query.RawText}”：共 {total} 封，已显示最新的 {shown} 封"
                 : $"“{query.RawText}”：共 {total} 封";
+            if (SearchOnlyCurrentFolder) text += "；范围：当前文件夹";
             return indexing ? text + "；索引建立中，结果可能不全" : text;
         }
 
@@ -874,6 +1006,10 @@ namespace KeeprawMail.ViewModels
             {
                 MailEntriesRemoved?.Invoke(this, result.SucceededIds);
                 await LoadLocalEmailsAsync(updateStatus: false);
+            }
+            else if (successCount > 0)
+            {
+                await LoadFolderPanelAsync(); // 已读 / 未读立即反映到文件夹未读数
             }
 
             if (failureLines.Count > 0)

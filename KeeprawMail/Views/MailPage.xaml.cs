@@ -31,6 +31,8 @@ namespace KeeprawMail.Views
             // 手动同步邮件列表 (绕过 Native AOT ItemsSource 问题)
             SyncEmailList();
             ViewModel.Emails.CollectionChanged += OnEmailsCollectionChanged;
+            ViewModel.FolderItems.CollectionChanged += OnFolderItemsCollectionChanged;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.SyncFinishedWithProblems += OnSyncFinishedWithProblems;
             ViewModel.MailOperationFailed += OnMailOperationFailed;
             ViewModel.MailEntriesRemoved += OnMailEntriesRemoved;
@@ -39,6 +41,8 @@ namespace KeeprawMail.Views
                 ViewModel.SyncFinishedWithProblems -= OnSyncFinishedWithProblems;
                 ViewModel.MailOperationFailed -= OnMailOperationFailed;
                 ViewModel.MailEntriesRemoved -= OnMailEntriesRemoved;
+                ViewModel.FolderItems.CollectionChanged -= OnFolderItemsCollectionChanged;
+                ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             };
         }
 
@@ -92,6 +96,28 @@ namespace KeeprawMail.Views
                 EmailTabView.Visibility = Visibility.Collapsed;
                 PlaceholderText.Visibility = Visibility.Visible;
             }
+        }
+
+        private void OnFolderItemsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            FolderListView.SelectedItem = ViewModel.SelectedFolderItem;
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(ViewModel.SelectedFolderItem))
+                FolderListView.SelectedItem = ViewModel.SelectedFolderItem;
+        }
+
+        private async void FolderListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (e.AddedItems.FirstOrDefault() is not FolderListItem item) return;
+            if (item.IsHeader)
+            {
+                FolderListView.SelectedItem = ViewModel.SelectedFolderItem;
+                return;
+            }
+            await ViewModel.SelectFolderAsync(item);
         }
 
         private void EmailListView_Loaded(object sender, RoutedEventArgs e)

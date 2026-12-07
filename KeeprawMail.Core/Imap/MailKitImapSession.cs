@@ -172,6 +172,9 @@ public sealed class MailKitImapSession : IImapMailSession
         if (attrs.HasFlag(FolderAttributes.Inbox) || folder.FullName.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Inbox;
         if (attrs.HasFlag(FolderAttributes.Trash) || IsNamedFolder(folder.FullName, "Trash", "Deleted", "Deleted Items", "Deleted Messages", "[Gmail]/Trash", "已删除")) return RemoteMailboxRole.Trash;
         if (attrs.HasFlag(FolderAttributes.Archive) || IsNamedFolder(folder.FullName, "Archive", "[Gmail]/All Mail", "All Mail", "归档")) return RemoteMailboxRole.Archive;
+        if (attrs.HasFlag(FolderAttributes.Sent) || IsNamedFolder(folder.FullName, "Sent", "Sent Items", "Sent Messages", "[Gmail]/Sent Mail", "已发送")) return RemoteMailboxRole.Sent;
+        if (attrs.HasFlag(FolderAttributes.Drafts) || IsNamedFolder(folder.FullName, "Drafts", "[Gmail]/Drafts", "草稿")) return RemoteMailboxRole.Drafts;
+        if (attrs.HasFlag(FolderAttributes.Junk) || IsNamedFolder(folder.FullName, "Junk", "Spam", "Junk Email", "[Gmail]/Spam", "垃圾邮件")) return RemoteMailboxRole.Junk;
         return RemoteMailboxRole.None;
     }
 

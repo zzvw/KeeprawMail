@@ -19,12 +19,12 @@ public sealed partial class EmailStore
     public const int MaxSearchPageSize = 1000;
 
     /// <summary>
-    /// 本地邮件搜索：所有账号、所有已同步文件夹，只读本地 SQLite，不访问网络。
+    /// 本地邮件搜索：默认所有账号、所有已同步文件夹；传入 scope 时只搜当前列表范围。只读本地 SQLite，不访问网络。
     /// 可搜内容是主题、发件人、收件人、抄送、完整正文纯文本和附件文件名；正文不再用 LIKE 逐行扫描。
     /// 只有已进入 EmailSearchDocuments 的邮件能被搜到；后台重建时 <see cref="MailSearchPage.IsIndexBuilding"/> 为 true，界面必须提示结果可能不全。
     /// </summary>
     /// <exception cref="MailSearchException">SQLite 拒绝查询时（消息可直接显示，不含原始错误）。</exception>
-    public async Task<MailSearchPage> SearchAsync(MailSearchQuery query, int limit = DefaultSearchPageSize, int offset = 0, CancellationToken ct = default)
+    public async Task<MailSearchPage> SearchAsync(MailSearchQuery query, int limit = DefaultSearchPageSize, int offset = 0, CancellationToken ct = default, MailListScope? scope = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ct.ThrowIfCancellationRequested();
@@ -37,6 +37,11 @@ public sealed partial class EmailStore
         using var count = c.CreateCommand();
         using var select = c.CreateCommand();
         var where = BuildSearchWhere(query, count, select);
+        if (scope != null)
+        {
+            var scopeCondition = scope.BuildCondition(count, select, "e", "$S");
+            where = where.Length == 0 ? scopeCondition : scopeCondition + " AND (" + where + ")";
+        }
         const string from = "Emails e JOIN EmailSearchDocuments d ON d.EmailId = e.Id";
         count.CommandText = $"SELECT COUNT(*) FROM {from} WHERE {where}";
         select.CommandText = $"SELECT {Columns} FROM {from} WHERE {where} ORDER BY {ListOrderSql} LIMIT $Limit OFFSET $Offset";

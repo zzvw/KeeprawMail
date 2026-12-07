@@ -87,20 +87,28 @@
             </CommandBar>
 
             <!-- Search Box -->
-            <!-- 按 Enter 或点击放大镜提交搜索（QuerySubmitted）；清空（含 × 按钮）恢复统一收件箱。只搜索本机已同步的邮件。 -->
-            <AutoSuggestBox x:Name="SearchBox"
-                            Grid.Column="2"
-                            Width="250"
-                            PlaceholderText="Search emails (Ctrl+E)"
-                            QueryIcon="Find"
-                            ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人和摘要。&#x0a;示例：invoice payment　&quot;flight confirmation&quot;　subject:发票　from:amazon"
-                            Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
-                            QuerySubmitted="SearchBox_QuerySubmitted"/>
+            <!-- 按 Enter 或点击放大镜提交搜索（QuerySubmitted）；清空（含 × 按钮）回到当前文件夹的普通列表。只搜索本机已同步的邮件。 -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                <CheckBox Content="仅当前文件夹"
+                          IsChecked="{x:Bind ViewModel.SearchOnlyCurrentFolder, Mode=TwoWay}"
+                          VerticalAlignment="Center"/>
+                <AutoSuggestBox x:Name="SearchBox"
+                                Width="230"
+                                PlaceholderText="Search emails (Ctrl+E)"
+                                QueryIcon="Find"
+                                ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人、收件人、抄送、完整正文和附件文件名。&#x0a;可用 in:文件夹 指定文件夹，也可勾选“仅当前文件夹”。"
+                                Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
+                                QuerySubmitted="SearchBox_QuerySubmitted"/>
+            </StackPanel>
         </Grid>
 
         <!-- Mail View Area (Split View) -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
+                <!-- Folder Pane -->
+                <ColumnDefinition Width="220" MinWidth="170" MaxWidth="320"/>
+                <!-- Splitter -->
+                <ColumnDefinition Width="Auto"/>
                 <!-- D. Mail List -->
                 <ColumnDefinition Width="350" MinWidth="250" MaxWidth="600"/>
                 <!-- Splitter -->
@@ -109,8 +117,41 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <Border Grid.Column="0" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" BorderThickness="0,0,1,0">
+                <ListView x:Name="FolderListView" ItemsSource="{x:Bind ViewModel.FolderItems, Mode=OneWay}" SelectionChanged="FolderListView_SelectionChanged">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:FolderListItem">
+                            <Grid Padding="{x:Bind ItemPadding}" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind DisplayName}"
+                                           FontSize="13"
+                                           FontWeight="{x:Bind TextFontWeight}"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"/>
+                                <Border Grid.Column="1"
+                                        Visibility="{x:Bind UnreadVisibility}"
+                                        Background="{ThemeResource SystemAccentColor}"
+                                        CornerRadius="8"
+                                        MinWidth="18"
+                                        Padding="5,1"
+                                        HorizontalAlignment="Right">
+                                    <TextBlock Text="{x:Bind UnreadText}"
+                                               Foreground="White"
+                                               FontSize="11"
+                                               TextAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+            <Border Grid.Column="1" Width="1" Background="{ThemeResource SystemControlForegroundBaseLowBrush}"/>
+
             <!-- Mail List - ItemsSource set in Code-behind -->
-            <Grid Grid.Column="0">
+            <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- 搜索结果说明 -->
                     <RowDefinition Height="*"/>    <!-- 列表 / 空状态 -->
@@ -253,10 +294,10 @@
             </Grid>
 
             <!-- Grid Splitter -->
-            <Border Grid.Column="1" Width="1" Background="{ThemeResource SystemControlForegroundBaseLowBrush}"/>
+            <Border Grid.Column="3" Width="1" Background="{ThemeResource SystemControlForegroundBaseLowBrush}"/>
 
             <!-- E. Reading Pane with TabView -->
-            <Grid Grid.Column="2" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+            <Grid Grid.Column="4" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
                 <!-- Placeholder when no tabs open -->
                 <TextBlock x:Name="PlaceholderText"
                            Text="Select an email to read"

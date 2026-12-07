@@ -39,6 +39,7 @@ namespace KeeprawMail.Services
         private const string GlobalProxyTypeKey = "GlobalProxyType";
         private const string GlobalProxyHostKey = "GlobalProxyHost";
         private const string GlobalProxyPortKey = "GlobalProxyPort";
+        private const string IncludeGmailAllMailPrefix = "IncludeGmailAllMail:";
 
         /// <summary>
         /// 主题变更事件
@@ -119,6 +120,18 @@ namespace KeeprawMail.Services
         {
             var c = await GetGlobalProxyAsync();
             return KeeprawMail.Core.Networking.ProxySettings.FromStored(c.Type, c.Host, c.Port);
+        }
+
+        /// <summary>是否同步该 Gmail 账号的 [Gmail]/All Mail。默认 false，避免同一邮件保存两份。</summary>
+        public async Task<bool> GetIncludeGmailAllMailAsync(string accountId)
+        {
+            return string.Equals(await _dbContext.GetSettingAsync(IncludeGmailAllMailPrefix + accountId), "1", StringComparison.Ordinal);
+        }
+
+        /// <summary>保存该账号是否同步 [Gmail]/All Mail。</summary>
+        public async Task SaveIncludeGmailAllMailAsync(string accountId, bool include)
+        {
+            await _dbContext.SaveSettingAsync(IncludeGmailAllMailPrefix + accountId, include ? "1" : "0");
         }
 
         /// <summary>
