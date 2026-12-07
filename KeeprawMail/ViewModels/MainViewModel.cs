@@ -738,7 +738,11 @@ namespace KeeprawMail.ViewModels
                     var accounts = await _databaseContext.GetAccountsAsync();
                     var account = accounts.FirstOrDefault(a => a.Id == email.AccountId);
                     
-                    if (account != null)
+                    if (email.IsLocal)
+                    {
+                        StatusMessage = "本地导入邮件已标记为未读";
+                    }
+                    else if (account != null)
                     {
                         using var imapService = new Services.ImapService(); // 使用新的实例
                         await imapService.ConnectAsync(account);
@@ -781,7 +785,8 @@ namespace KeeprawMail.ViewModels
                 System.Diagnostics.Debug.WriteLine($"MarkAsRead DB Error: {ex}");
             }
 
-            // 3. 服务器更新 (后台执行，不阻塞 UI)
+            // 3. 服务器更新 (后台执行，不阻塞 UI)；本地导入邮件没有服务器 UID，不做网络请求
+            if (!email.IsLocal)
             _ = Task.Run(async () =>
             {
                 try

@@ -72,6 +72,9 @@ namespace KeeprawMail.Models
         /// <summary>是否 OAuth 账号。</summary>
         public bool IsOAuth => AuthType == KeeprawMail.Core.Storage.AccountAuthTypes.OAuth2;
 
+        /// <summary>是否密码 / 授权码账号。</summary>
+        public bool IsPassword => !IsOAuth;
+
         /// <summary>
         /// 凭据存储版本：0 = 旧版明文（迁移失败时的兜底），1 = 安全存储。
         /// </summary>

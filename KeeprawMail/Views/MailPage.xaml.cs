@@ -21,10 +21,7 @@ namespace KeeprawMail.Views
         // 每个标签页当前的加载任务（关闭标签页时取消不再需要的正文下载）
         private readonly Dictionary<TabViewItem, System.Threading.CancellationTokenSource> _tabLoads = new();
         private const int MaxTabCount = 10;
-        private static readonly string DraftRootPath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "KeeprawMail",
-            "Drafts");
+        private static readonly string DraftRootPath = System.IO.Path.Combine(Data.AppPaths.Root, "Drafts");
 
         public MailPage()
         {
@@ -521,7 +518,11 @@ namespace KeeprawMail.Views
                     }
 
                     var account = ViewModel.Accounts.FirstOrDefault(a => a.Id == email.AccountId);
-                    if (account != null)
+                    if (email.IsLocal)
+                    {
+                        System.Diagnostics.Debug.WriteLine("[MailPage] 本地导入邮件，不连接服务器删除");
+                    }
+                    else if (account != null)
                     {
                         System.Diagnostics.Debug.WriteLine($"[MailPage] 准备连接 IMAP 服务器删除邮件: Account={account.Email}");
                         using (var imap = new Services.ImapService(account))
@@ -615,7 +616,11 @@ namespace KeeprawMail.Views
 
                     // 2. 更新 IMAP：按邮件所属账号连接（搜索结果可能来自非当前选中的账号，不能用 SelectedAccount）
                     var account = ViewModel.Accounts.FirstOrDefault(a => a.Id == email.AccountId);
-                    if (account != null)
+                    if (email.IsLocal)
+                    {
+                        System.Diagnostics.Debug.WriteLine("[MailPage] 本地导入邮件，星标只保存本地");
+                    }
+                    else if (account != null)
                     {
                         // 这是一个异步操作，但不阻塞 UI
                         _ = System.Threading.Tasks.Task.Run(async () =>

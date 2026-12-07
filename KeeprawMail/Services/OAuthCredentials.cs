@@ -10,7 +10,7 @@ namespace KeeprawMail.Services
     /// 凭据绝不写入源码（会被提交到仓库并触发 GitHub Secret Scanning 拦截）。
     /// 按以下优先级解析：
     ///   1. 环境变量 KEEPRAWMAIL_GOOGLE_CLIENT_ID / KEEPRAWMAIL_GOOGLE_CLIENT_SECRET
-    ///   2. %LOCALAPPDATA%\KeeprawMail\oauth.credentials.json
+    ///   2. 当前数据目录下的 oauth.credentials.json
     ///
     /// 两种方式都不会把凭据写入版本库。
     /// </summary>
@@ -19,9 +19,9 @@ namespace KeeprawMail.Services
         private const string ClientIdVariable = "KEEPRAWMAIL_GOOGLE_CLIENT_ID";
         private const string ClientSecretVariable = "KEEPRAWMAIL_GOOGLE_CLIENT_SECRET";
 
-        private const string MissingClientIdMessage =
+        private static string MissingClientIdMessage =>
             "未配置 Google OAuth Client ID。请设置环境变量 " + ClientIdVariable +
-            "，或创建文件 %LOCALAPPDATA%\\KeeprawMail\\oauth.credentials.json" +
+            "，或创建文件 " + GetCredentialsFilePath() +
             "（内容为 {\"clientId\":\"...\",\"clientSecret\":\"...\"}）。" +
             "获取方式见 docs/HowToGetGmailClientId.md。";
 
@@ -73,10 +73,7 @@ namespace KeeprawMail.Services
             }
         }
 
-        private static string GetCredentialsFilePath() => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "KeeprawMail",
-            "oauth.credentials.json");
+        private static string GetCredentialsFilePath() => Path.Combine(Data.AppPaths.Root, "oauth.credentials.json");
 
         /// <summary>
         /// 确保凭据已配置，未配置时抛出带操作指引的异常。

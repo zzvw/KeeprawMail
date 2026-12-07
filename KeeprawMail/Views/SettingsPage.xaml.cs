@@ -53,6 +53,7 @@ namespace KeeprawMail.Views
                 // 设置代理主机和端口
                 ProxyHostTextBox.Text = proxy.Host;
                 ProxyPortNumberBox.Value = proxy.Port;
+                DataDirectoryText.Text = "当前数据目录：" + Data.AppPaths.Root + (Data.AppPaths.Location.IsPortable ? "（便携模式）" : "");
             }
             catch (Exception ex)
             {

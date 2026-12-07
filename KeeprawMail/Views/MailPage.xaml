@@ -54,6 +54,11 @@
                         <FontIcon Glyph="&#xE9D5;"/>
                     </AppBarButton.Icon>
                 </AppBarButton>
+                <AppBarButton Label="Export .eml" Click="ExportMessage_Click">
+                    <AppBarButton.Icon>
+                        <SymbolIcon Symbol="Save"/>
+                    </AppBarButton.Icon>
+                </AppBarButton>
                 <AppBarButton Label="Forward" Click="ForwardButton_Click">
                     <AppBarButton.Icon>
                         <SymbolIcon Symbol="Forward"/>
