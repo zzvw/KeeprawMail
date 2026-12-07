@@ -32,9 +32,12 @@ public enum RemoteMailboxRole
     Inbox = 1,
     Trash = 2,
     Archive = 3,
+    Sent = 4,
+    Drafts = 5,
+    Junk = 6,
 }
 
-/// <summary>服务器文件夹发现结果。</summary>
+/// <summary>服务器文件夹发现结果。Role 是服务器 SPECIAL-USE 标记；服务器没标记时按常见名称识别。</summary>
 public sealed record RemoteMailboxInfo(string Name, RemoteMailboxRole Role);
 
 /// <summary>UID MOVE/COPY 后，源 UID 与目标 UID 的对应关系。</summary>

@@ -273,6 +273,12 @@ namespace KeeprawMail.Views
                 panel.Children.Add(scope);
                 panel.Children.Add(days);
                 panel.Children.Add(maxMb);
+                var includeGmailAllMail = new CheckBox
+                {
+                    Content = "同步 Gmail 的 [Gmail]/All Mail（同一邮件可能多占一份本地空间）",
+                    IsChecked = await App.SettingsService.GetIncludeGmailAllMailAsync(accountId),
+                };
+                panel.Children.Add(includeGmailAllMail);
 
                 var dialog = new ContentDialog
                 {
@@ -291,8 +297,9 @@ namespace KeeprawMail.Views
                 var recentDays = double.IsNaN(days.Value) ? 30 : Math.Max(1, (int)days.Value);
                 var maxBytes = double.IsNaN(maxMb.Value) || maxMb.Value <= 0 ? 0 : (long)maxMb.Value * 1024L * 1024L;
                 await dbContext.SaveDownloadPolicyAsync(accountId, new KeeprawMail.Core.Sync.RawDownloadPolicy(selectedScope, recentDays, maxBytes));
+                await App.SettingsService.SaveIncludeGmailAllMailAsync(accountId, includeGmailAllMail.IsChecked == true);
                 App.MainViewModel.RestartFullDownload(accountId);
-                await ShowSuccessDialog("保存成功", "此账号的下载设置已保存，后台完整下载会按新设置继续；已完成的 .eml 不会重复下载。");
+                await ShowSuccessDialog("保存成功", "此账号的下载设置已保存，后台完整下载会按新设置继续；Gmail All Mail 开关从下一次同步开始生效。");
             }
             catch (Exception ex)
             {

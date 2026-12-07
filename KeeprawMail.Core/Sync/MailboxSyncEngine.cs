@@ -363,6 +363,19 @@ public sealed class MailboxSyncEngine
             yield return uids.Skip(i).Take(size).ToList();
     }
 
+    /// <summary>
+    /// 服务器文件夹列表成功后核对本地文件夹目录。新增只入目录；消失的文件夹删除其服务器邮件和同步状态，
+    /// 已下载的 .eml 在数据库事务提交后按常规缓存清理路径删除。IsLocal 导入邮件不属于服务器，不会被删除。
+    /// </summary>
+    public async Task<MailboxCatalogSyncResult> SyncMailboxCatalogAsync(string accountId, IReadOnlyList<RemoteMailboxInfo> remote, CancellationToken ct)
+    {
+        var result = await Db(() => _emails.SyncMailboxCatalogAsync(accountId, remote, ct)).ConfigureAwait(false);
+        var deleted = await CleanupAsync(accountId, result.RemovedBodyPaths, ct).ConfigureAwait(false);
+        if (result.Added > 0 || result.Updated > 0 || result.Removed.Count > 0)
+            _log?.Invoke($"mailbox catalog {accountId}: added={result.Added} updated={result.Updated} removed={result.Removed.Count} files={deleted}");
+        return result;
+    }
+
     private async Task<int> CleanupAsync(string accountId, IReadOnlyList<string> paths, CancellationToken ct)
     {
         if (_bodyCache == null || paths.Count == 0) return 0;

@@ -89,6 +89,7 @@ public sealed class FakeImapServer
     public int Opens, SearchFrom, SearchAll, MetadataFetches, MetadataMessages, FlagFetches, FlagMessages, BodyFetches, SessionsCreated, PreviewFetches, PreviewMessages, StoreOperations, MoveOperations, ExpungeOperations, MailboxLists;
     public Func<Exception>? OperationFailure { get; set; }
     public List<(string Mailbox, IReadOnlyList<uint> Uids)> PreviewRequests { get; } = new();
+    public List<string> OpenOrder { get; } = new();
 
     /// <summary>故障注入：预览请求抛出的异常（为 null 时正常）。</summary>
     public Func<Exception>? PreviewFailure { get; set; }
@@ -143,6 +144,7 @@ public sealed class FakeImapSession : IImapMailSession
     public Task<MailboxSnapshot> OpenMailboxAsync(string mailboxName, CancellationToken ct)
     {
         Interlocked.Increment(ref _server.Opens);
+        lock (_server.OpenOrder) _server.OpenOrder.Add(mailboxName);
         if (!_server.Mailboxes.TryGetValue(mailboxName, out var mb))
             throw new IOException($"NO [NONEXISTENT] {mailboxName}");
         _open = mb;
@@ -232,6 +234,9 @@ public sealed class FakeImapSession : IImapMailSession
         if (name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Inbox;
         if (name.Equals("Trash", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Items", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Messages", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Trash", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Trash;
         if (name.Equals("Archive", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/All Mail", StringComparison.OrdinalIgnoreCase) || name.Equals("All Mail", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Archive;
+        if (name.Equals("Sent", StringComparison.OrdinalIgnoreCase) || name.Equals("Sent Items", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Sent Mail", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Sent;
+        if (name.Equals("Drafts", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Drafts", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Drafts;
+        if (name.Equals("Junk", StringComparison.OrdinalIgnoreCase) || name.Equals("Spam", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Spam", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Junk;
         return RemoteMailboxRole.None;
     }
 

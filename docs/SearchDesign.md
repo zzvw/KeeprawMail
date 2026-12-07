@@ -54,7 +54,7 @@ SQLite FTS5 默认的 unicode61 会把连续中文当成一个长 token，直接
 
 ## 4. 索引结构与后台重建
 
-数据库结构版本为 **7**。新增表：
+完整正文索引最初在结构版本 **7** 引入；当前数据库结构版本是 **9**（v8 本地导入邮件标记，v9 文件夹目录）。相关表：
 
 - `Emails.Recipients` / `Emails.Cc`：同步 ENVELOPE 时保存平铺后的收件人、抄送。
 - `EmailSearchDocuments`：每封邮件一行，保存六个规范化索引列、正文纯文本、附件名、收件人 / 抄送显示文本、是否有附件、用于避免重复写入的内容键。
@@ -76,7 +76,7 @@ SQLite FTS5 默认的 unicode61 会把连续中文当成一个长 token，直接
 ## 5. 查询实现（`KeeprawMail.Core`）
 
 - `Search/MailSearchQuery.cs`：解析语法并生成 FTS5 MATCH 表达式。每个词都是双引号 FTS 字符串，内部双引号成对转义；列名来自白名单。英文普通词加 `*` 做前缀；CJK 先规范化再按短语匹配；末尾是单个 CJK 字时使用前缀匹配。
-- `Storage/EmailStore.Search.cs`：`SearchAsync(query, limit, offset, ct)` 用同一个 WHERE 做 `COUNT(*)` 和一页 `SELECT`：
+- `Storage/EmailStore.Search.cs`：`SearchAsync(query, limit, offset, ct, scope)` 用同一个 WHERE 做 `COUNT(*)` 和一页 `SELECT`。`scope` 为空时保持默认行为：搜索所有账号、所有已同步文件夹；界面勾选“仅当前文件夹”时传入与列表相同的 `MailListScope`，不另外拼一套筛选：
 
 ```sql
 SELECT <邮件列>
@@ -102,6 +102,7 @@ LIMIT $Limit OFFSET $Offset
 - 每个搜索结果显示命中处上下文，并用 WinUI `TextBlock.TextHighlighters` 高亮命中词；正文不放进 WebView2 列表项。
 - 索引队列非空时，结果标题追加“索引建立中，结果可能不全”。
 - 无匹配时显示搜索范围说明；搜索失败显示失败提示，不显示假成功。
+- 搜索框旁有“仅当前文件夹”开关：不勾选时仍搜索所有已同步文件夹；勾选时，“全部收件箱”限定所有账号 INBOX，选中某个文件夹时限定该账号该文件夹。不勾选时仍可用 `in:` 手动指定文件夹；勾选时 `in:` 与当前文件夹条件同时生效。
 - 同步完成后仍保留关键词并重新执行本地搜索。
 - 搜索结果像普通邮件一样打开：按邮件自己的 `AccountId / Mailbox / ImapUid` 读取本地 `.eml`；尚未下载完整原文时优先下载这一封。
 - `Ctrl+E` 聚焦搜索框。限制不变：焦点在 WebView2 正文内部时按键由 WebView2 处理。

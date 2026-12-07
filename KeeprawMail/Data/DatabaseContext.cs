@@ -267,10 +267,19 @@ namespace KeeprawMail.Data
         /// 其它文件夹（Sent / Drafts / Trash / Junk / Archive）的邮件仍在本地保存，只是不在首页显示。
         /// </summary>
         public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount)> GetEmailPageAsync(
-            int limit, int offset, System.Threading.CancellationToken cancellationToken = default)
+            int limit, int offset, System.Threading.CancellationToken cancellationToken = default, Core.Storage.MailListScope? scope = null)
         {
-            var page = await Emails.GetRecentPageAsync(limit, offset, cancellationToken);
+            var page = await Emails.GetPageAsync(scope ?? Core.Storage.MailListScope.AllInboxes, limit, offset, cancellationToken);
             return (page.Items.Select(ToModel).ToList(), page.Total);
+        }
+
+        /// <summary>文件夹面板数据：数据库中的服务器文件夹目录与各文件夹未读数。</summary>
+        public async Task<(System.Collections.Generic.List<Core.Storage.StoredMailbox> Mailboxes, System.Collections.Generic.Dictionary<string, int> UnreadCounts)> GetFolderPanelDataAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            var store = CreateEmailStore();
+            var mailboxes = await store.GetAllMailboxesAsync(cancellationToken);
+            var unread = await store.GetUnreadCountsAsync(cancellationToken);
+            return (mailboxes, unread);
         }
 
         /// <summary>
@@ -278,9 +287,9 @@ namespace KeeprawMail.Data
         /// 一次查询直接返回一页邮件记录（实现见 Core.Storage.EmailStore.SearchAsync）。
         /// </summary>
         public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount, bool IsIndexBuilding)> SearchEmailsAsync(
-            KeeprawMail.Core.Search.MailSearchQuery query, int limit, int offset, System.Threading.CancellationToken cancellationToken = default)
+            KeeprawMail.Core.Search.MailSearchQuery query, int limit, int offset, System.Threading.CancellationToken cancellationToken = default, Core.Storage.MailListScope? scope = null)
         {
-            var page = await Emails.SearchAsync(query, limit, offset, cancellationToken);
+            var page = await Emails.SearchAsync(query, limit, offset, cancellationToken, scope);
             return (page.Items.Select(ToModel).ToList(), page.TotalCount, page.IsIndexBuilding);
         }
 

@@ -241,8 +241,15 @@ public sealed class AccountRepository
                     emailsDeleted = await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
-                // 同步状态表引用 Accounts（外键），必须在删除账号行之前、同一事务内清理
+                // 同步状态与文件夹目录都引用 Accounts（外键），必须在删除账号行之前、同一事务内清理
                 await MailboxSyncStateStore.DeleteAsync(c, tx, accountId, null, ct).ConfigureAwait(false);
+                using (var del = c.CreateCommand())
+                {
+                    del.Transaction = tx;
+                    del.CommandText = "DELETE FROM Mailboxes WHERE AccountId = $Id";
+                    del.Parameters.AddWithValue("$Id", accountId);
+                    await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
 
                 using (var del = c.CreateCommand())
                 {

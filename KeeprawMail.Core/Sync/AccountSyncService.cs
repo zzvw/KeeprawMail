@@ -3,7 +3,7 @@ using KeeprawMail.Core.Imap;
 namespace KeeprawMail.Core.Sync;
 
 /// <summary>已连接的会话及需要同步的文件夹（完整服务器名称）。</summary>
-public sealed record AccountSyncConnection(IImapMailSession Session, IReadOnlyList<string> Folders);
+public sealed record AccountSyncConnection(IImapMailSession Session, IReadOnlyList<string> Folders, IReadOnlyList<RemoteMailboxInfo>? Mailboxes = null);
 
 /// <summary>
 /// 账号级同步：
@@ -48,6 +48,14 @@ public sealed class AccountSyncService
         return await RunConnectedAsync(accountId, email, connect, progress, ct).ConfigureAwait(false);
     }
 
+    private static IReadOnlyList<string> OrderFolders(IReadOnlyList<string> folders)
+    {
+        return folders
+            .OrderBy(f => f.Equals("INBOX", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private async Task<AccountSyncReport> RunConnectedAsync(string accountId, string email,
         Func<CancellationToken, Task<AccountSyncConnection>> connect, IProgress<MailboxSyncProgress>? progress, CancellationToken ct)
     {
@@ -69,7 +77,10 @@ public sealed class AccountSyncService
 
             await using (connection.Session.ConfigureAwait(false))
             {
-                await FolderSyncRunner.RunAsync(report, connection.Folders, async folder =>
+                if (connection.Mailboxes != null)
+                    await _engine.SyncMailboxCatalogAsync(accountId, connection.Mailboxes, ct).ConfigureAwait(false);
+
+                await FolderSyncRunner.RunAsync(report, OrderFolders(connection.Folders), async folder =>
                 {
                     var r = await _engine.SyncAsync(connection.Session, accountId, folder, progress, ct).ConfigureAwait(false);
                     report.FlagUpdates += r.FlagUpdates;

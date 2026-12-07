@@ -119,9 +119,10 @@ public static class MailStoreSchema
     ///       因为那些文件只含提取后的 HTML，不是可重建索引的原始邮件；已有 Snippet 保留，完整 .eml 下载后会重新生成。
     ///  * 7：Emails 增加 Recipients / Cc，新增完整正文搜索文档表、FTS 表与后台索引队列；已有邮件入队重建索引。
     ///  * 8：Emails 增加 IsLocal，标记从 .eml / mbox 导入、没有服务器 UID 语义的本地邮件，同步核对与删除不会碰这些行。
+    ///  * 9：新增 Mailboxes 文件夹目录表，保存服务器可选中文件夹与 SPECIAL-USE 角色；从已有 Emails 的文件夹名回填。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 9;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -254,6 +255,17 @@ public static class MailStoreSchema
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
+    /// <summary>服务器文件夹目录。Role 保存 SPECIAL-USE 对应的角色；自定义文件夹为 None。</summary>
+    public const string MailboxesTableSql = @"
+        CREATE TABLE IF NOT EXISTS Mailboxes (
+            AccountId TEXT NOT NULL,
+            Name TEXT NOT NULL,
+            Role INTEGER NOT NULL DEFAULT 0,
+            Selectable INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (AccountId, Name),
+            FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
+        );";
+
     private const string UidIndexSql = "CREATE INDEX IF NOT EXISTS IX_Emails_Account_Mailbox_Uid ON Emails(AccountId, Mailbox, ImapUid);";
 
     /// <summary>
@@ -304,7 +316,7 @@ public static class MailStoreSchema
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
+        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = sql;
@@ -390,6 +402,12 @@ public static class MailStoreSchema
             // ---- v8：本地导入邮件标记。只新增列，已有服务器同步邮件默认 0，不改变任何既有行。----
             if (!cols.Contains("IsLocal"))
                 await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN IsLocal INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+
+            // ---- v9：文件夹目录。只从已有邮件回填名称与可推断角色；第一次成功 LIST 后再按服务器目录核对，不在迁移中删除任何邮件。----
+            if (version < 9)
+            {
+                await ExecAsync(c, tx, EmailStore.BackfillMailboxesFromEmailsSql, ct).ConfigureAwait(false);
+            }
 
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
@@ -494,19 +512,26 @@ public sealed partial class EmailStore
     /// 默认首页（统一收件箱 / Unified Inbox）：所有账号的 INBOX 合并后按真实时间倒序分页，不再限制每个账号只显示最近 100 封。
     /// 只按 <see cref="DefaultListFilterSql"/> 过滤显示范围，不删除、不合并任何记录。
     /// </summary>
-    public async Task<(List<StoredEmail> Items, int Total)> GetRecentPageAsync(int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default)
+    public Task<(List<StoredEmail> Items, int Total)> GetRecentPageAsync(int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default) =>
+        GetPageAsync(MailListScope.AllInboxes, limit, offset, ct);
+
+    /// <summary>按统一范围对象分页读取列表；同一个 WHERE 同时用于 COUNT 与 SELECT。</summary>
+    public async Task<(List<StoredEmail> Items, int Total)> GetPageAsync(MailListScope scope, int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default)
     {
+        scope ??= MailListScope.AllInboxes;
         using var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
         int total;
         using (var count = c.CreateCommand())
         {
-            count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {DefaultListFilterSql}";
+            var filter = scope.BuildCondition(count, "Emails", "$L");
+            count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {filter}";
             total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
         }
         using var cmd = c.CreateCommand();
+        var selectFilter = scope.BuildCondition(cmd, "Emails", "$L");
         cmd.CommandText = $@"
-            SELECT {Columns} FROM Emails WHERE {DefaultListFilterSql}
+            SELECT {Columns} FROM Emails WHERE {selectFilter}
             ORDER BY {ListOrderSql}
             LIMIT $Limit OFFSET $Offset";
         cmd.Parameters.AddWithValue("$Limit", limit);

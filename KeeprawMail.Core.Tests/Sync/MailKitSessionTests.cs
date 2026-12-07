@@ -72,6 +72,27 @@ public class MailKitSessionTests : IAsyncLifetime
     private int Count(string prefix) => _server.Commands.Count(c => c.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     [Fact]
+    public async Task ListMailboxes_PreservesSpecialUse_AndIncludesCustomFolders()
+    {
+        _server.AddMailbox("INBOX");
+        _server.AddMailbox("Sent").SpecialUse = "Sent";
+        _server.AddMailbox("Drafts").SpecialUse = "Drafts";
+        _server.AddMailbox("Junk").SpecialUse = "Junk";
+        _server.AddMailbox("[Gmail]/All Mail").SpecialUse = "Archive";
+        _server.AddMailbox("Projects/2026");
+
+        await using var session = await SessionAsync();
+        var rows = await session.ListMailboxesAsync(CancellationToken.None);
+
+        Assert.Equal(RemoteMailboxRole.Inbox, rows.Single(x => x.Name == "INBOX").Role);
+        Assert.Equal(RemoteMailboxRole.Sent, rows.Single(x => x.Name == "Sent").Role);
+        Assert.Equal(RemoteMailboxRole.Drafts, rows.Single(x => x.Name == "Drafts").Role);
+        Assert.Equal(RemoteMailboxRole.Junk, rows.Single(x => x.Name == "Junk").Role);
+        Assert.Equal(RemoteMailboxRole.Archive, rows.Single(x => x.Name == "[Gmail]/All Mail").Role);
+        Assert.Equal(RemoteMailboxRole.None, rows.Single(x => x.Name == "Projects/2026").Role);
+    }
+
+    [Fact]
     public async Task EndToEnd_FirstSync_Incremental_AndNoChange_UseUidCommandsOnly()
     {
         _server.AddMailbox("INBOX");

@@ -81,6 +81,7 @@ public sealed class BackupRestoreTests
         Assert.Equal((uint)777, state!.UidValidity);
         Assert.Equal((uint)12, state.LastProcessedUid);
         Assert.Equal((ulong)991, state.HighestModSeq);
+        Assert.Equal(new[] { "INBOX" }, (await target.Emails.GetMailboxesAsync(AccountId)).Select(m => m.Name));
 
         var second = await new MailBackupService(target.Cs, target.RawStore, target.RepoSecrets()).ImportAsync(zip);
         Assert.Equal(2, second.Emails);
