@@ -81,37 +81,23 @@ namespace KeeprawMail.Views
         }
 
         /// <summary>写信页按钮。只有清单声明 readsComposeContext 的按钮，点击这一次才读取当前草稿快照。</summary>
-        private async Task AddComposePluginBarAsync(WebView2 webView, Grid tabContent)
+        private async Task AddComposePluginButtonsAsync(Controls.ComposeView view)
         {
             var plugins = await EnabledPluginsWithUiAsync();
-            var buttons = plugins.SelectMany(p => p.Plugin.Manifest.ComposeButtons.Select(b => (Plugin: p, Button: b))).ToList();
-            if (buttons.Count == 0) return;
-            var bar = new StackPanel
+            foreach (var item in plugins.SelectMany(p => p.Plugin.Manifest.ComposeButtons.Select(b => (Plugin: p, Button: b))))
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(8),
-                Padding = new Thickness(6),
-                Background = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"],
-            };
-            foreach (var item in buttons)
-            {
-                var button = new Button { Content = item.Button.Title, Padding = new Thickness(10, 4, 10, 4) };
-                button.Click += async (_, _) => await InvokeComposePluginAsync(item.Plugin, item.Button, webView);
-                bar.Children.Add(button);
+                var button = new Button { Content = item.Button.Title };
+                button.Click += async (_, _) => await InvokeComposePluginAsync(item.Plugin, item.Button, view);
+                view.PluginButtons.Children.Add(button);
             }
-            Grid.SetRow(bar, 0);
-            tabContent.Children.Add(bar);
         }
 
-        private async Task InvokeComposePluginAsync(PluginRuntimeInfo runtime, PluginUiButton button, WebView2 webView)
+        private async Task InvokeComposePluginAsync(PluginRuntimeInfo runtime, PluginUiButton button, Controls.ComposeView view)
         {
             try
             {
                 JsonObject? snapshot = null;
-                if (button.ReadsComposeContext) snapshot = await ReadComposeSnapshotAsync(webView);
+                if (button.ReadsComposeContext) snapshot = await ReadComposeSnapshotAsync(view);
                 var host = await Services.AppServices.Plugins.StartOnDemandAsync(runtime.Plugin.Installation.Id);
                 if (!string.IsNullOrEmpty(button.Panel))
                     OpenPluginPanel(runtime.Plugin.Installation.Id, button.Panel, PanelTitle(runtime.Plugin.Manifest, button.Panel));
@@ -136,30 +122,25 @@ namespace KeeprawMail.Views
             }
         }
 
-        private static async Task<JsonObject> ReadComposeSnapshotAsync(WebView2 webView)
+        private static async Task<JsonObject> ReadComposeSnapshotAsync(Controls.ComposeView view)
         {
-            var outer = await webView.ExecuteScriptAsync("JSON.stringify(getContent())");
-            var encoded = JsonNode.Parse(outer)?.GetValue<string>() ?? throw new InvalidOperationException("写信编辑器没有返回草稿快照。");
-            if (JsonNode.Parse(encoded) is not JsonObject content) throw new InvalidOperationException("写信编辑器返回了无效草稿快照。");
+            var form = await view.ReadAsync();
             var attachments = new JsonArray();
-            if (content["attachments"] is JsonArray array)
+            foreach (var attachment in form.Attachments)
             {
-                foreach (var item in array.OfType<JsonObject>())
+                attachments.Add((JsonNode)new JsonObject
                 {
-                    attachments.Add((JsonNode)new JsonObject
-                    {
-                        ["name"] = item["name"]?.GetValue<string>() ?? "",
-                        ["type"] = item["type"]?.GetValue<string>() ?? "",
-                    });
-                }
+                    ["name"] = attachment.FileName,
+                    ["type"] = attachment.ContentType,
+                });
             }
             return new JsonObject
             {
-                ["to"] = content["to"]?.GetValue<string>() ?? "",
-                ["cc"] = content["cc"]?.GetValue<string>() ?? "",
-                ["bcc"] = content["bcc"]?.GetValue<string>() ?? "",
-                ["subject"] = content["subject"]?.GetValue<string>() ?? "",
-                ["bodyHtml"] = content["body"]?.GetValue<string>() ?? "",
+                ["to"] = form.To.Trim(),
+                ["cc"] = form.Cc.Trim(),
+                ["bcc"] = form.Bcc.Trim(),
+                ["subject"] = form.Subject.Trim(),
+                ["bodyHtml"] = form.BodyHtml,
                 ["attachments"] = attachments,
             };
         }

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>邮件正文</title>
+    <!-- 这个页面只是写信页的正文编辑区。收件人、主题、附件、发送都是主程序的原生控件。 -->
+    <style>
+        :root { --bg: #ffffff; --fg: #1b1b1b; --link: #005fb8; }
+        :root.dark { color-scheme: dark; --bg: #202020; --fg: #ffffff; --link: #60cdff; }
+        html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
+        body { font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif; font-size: 14px; }
+        #editor { min-height: 100%; box-sizing: border-box; padding: 14px 20px; overflow-wrap: break-word; }
+        #editor:focus { outline: none; }
+        #editor img { max-width: 100%; height: auto; }
+        a { color: var(--link); }
+    </style>
+</head>
+<body>
+    <div id="editor" contenteditable="true"></div>
+    <script>
+        const editor = document.getElementById('editor');
+
+        function sanitizeHtml(html) {
+            const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+            doc.querySelectorAll('script,base,meta,iframe,frame,frameset,object,embed,applet,form,svg,math,link').forEach(x => x.remove());
+            doc.body.querySelectorAll('*').forEach(el => {
+                Array.from(el.attributes).forEach(attr => {
+                    const name = attr.name.toLowerCase();
+                    const value = String(attr.value || '').replace(/\s+/g, '').toLowerCase();
+                    if (name.startsWith('on')) el.removeAttribute(attr.name);
+                    else if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction') && (value.startsWith('javascript:') || value.startsWith('vbscript:') || value.startsWith('data:text/html'))) el.removeAttribute(attr.name);
+                });
+            });
+            return doc.body.innerHTML;
+        }
+
+        function setDark(dark) { document.documentElement.classList.toggle('dark', !!dark); }
+        function getBody() { return editor.innerHTML; }
+
+        editor.addEventListener('input', () => window.chrome.webview.postMessage({ type: 'changed' }));
+        // 文件拖进正文区不在这里打开；附件请拖到上面的收件人 / 主题区域，或点“添加附件”
+        ['dragover', 'drop'].forEach(name => document.addEventListener(name, event => {
+            if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) event.preventDefault();
+        }));
+
+        window.chrome.webview.addEventListener('message', event => {
+            const message = event.data;
+            if (message.type === 'init') {
+                setDark(message.dark);
+                editor.innerHTML = sanitizeHtml(message.body);
+            }
+        });
+    </script>
+</body>
+</html>
