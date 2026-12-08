@@ -44,6 +44,21 @@ public sealed record StoredEmail
     /// <summary>从 .eml / mbox 导入的本地邮件：不参与服务器 UID 核对与删除。</summary>
     public bool IsLocal { get; init; }
 
+    /// <summary>本地完整 .eml 是否含可保存附件；未完成下载前为 false。</summary>
+    public bool HasAttachment { get; init; }
+
+    /// <summary>RFC 5322 Message-ID，不含尖括号。用于会话归并，不作为同步身份。</summary>
+    public string MessageId { get; init; } = "";
+
+    /// <summary>In-Reply-To 中的第一个 Message-ID，不含尖括号。</summary>
+    public string InReplyTo { get; init; } = "";
+
+    /// <summary>References 中的 Message-ID，空格分隔且不含尖括号。</summary>
+    public string References { get; init; } = "";
+
+    /// <summary>本地 .eml 附件 / 回信头解析版本；0 表示升级后尚未回本机文件补解析。</summary>
+    public int LocalParseVersion { get; init; }
+
     /// <summary>搜索时命中处的上下文（不写入数据库）。</summary>
     public string SearchContext { get; init; } = "";
     /// <summary>搜索上下文中的命中范围（UTF-16 字符偏移；不写入数据库）。</summary>
@@ -121,9 +136,10 @@ public static class MailStoreSchema
     ///  * 8：Emails 增加 IsLocal，标记从 .eml / mbox 导入、没有服务器 UID 语义的本地邮件，同步核对与删除不会碰这些行。
     ///  * 9：新增 Mailboxes 文件夹目录表，保存服务器可选中文件夹与 SPECIAL-USE 角色；从已有 Emails 的文件夹名回填。
     ///  * 10：Accounts 增加 DisplayName / Signature；新增持久化发件箱 OutgoingMessages 与写信草稿映射 ComposeDrafts。
+    ///  * 11：Emails 增加 HasAttachment / MessageId / InReplyTo / ReferencesText / LocalParseVersion，用于附件标记与会话归并；只新增列，不回填或删除邮件。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -150,6 +166,11 @@ public static class MailStoreSchema
             Recipients TEXT,
             Cc TEXT,
             IsLocal INTEGER NOT NULL DEFAULT 0,
+            HasAttachment INTEGER NOT NULL DEFAULT 0,
+            MessageId TEXT,
+            InReplyTo TEXT,
+            ReferencesText TEXT,
+            LocalParseVersion INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
@@ -456,6 +477,18 @@ public static class MailStoreSchema
             if (!accountCols.Contains("Signature"))
                 await ExecAsync(c, tx, "ALTER TABLE Accounts ADD COLUMN Signature TEXT", ct).ConfigureAwait(false);
 
+            // ---- v11：附件标记与会话归并元数据。只新增列；完整下载或新的元数据同步后填充。----
+            if (!cols.Contains("HasAttachment"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN HasAttachment INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+            if (!cols.Contains("MessageId"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN MessageId TEXT", ct).ConfigureAwait(false);
+            if (!cols.Contains("InReplyTo"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN InReplyTo TEXT", ct).ConfigureAwait(false);
+            if (!cols.Contains("ReferencesText"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN ReferencesText TEXT", ct).ConfigureAwait(false);
+            if (!cols.Contains("LocalParseVersion"))
+                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN LocalParseVersion INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -497,7 +530,7 @@ public sealed partial class EmailStore
     /// <summary>与 <see cref="DefaultListFilterSql"/> 相同的规则（C# 侧判断用）。</summary>
     public static bool IsDefaultListMailbox(string? mailbox) => string.Equals(mailbox, "INBOX", StringComparison.OrdinalIgnoreCase);
 
-    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal";
+    private const string Columns = "Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal, HasAttachment, MessageId, InReplyTo, ReferencesText, LocalParseVersion";
 
     public async Task SaveAsync(IEnumerable<StoredEmail> emails, CancellationToken ct = default)
     {
@@ -508,16 +541,19 @@ public sealed partial class EmailStore
         cmd.Transaction = tx;
         cmd.CommandText = $@"
             INSERT INTO Emails ({Columns})
-            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
+            VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal, $HasAttachment, $MessageId, $InReplyTo, $ReferenceIds, $LocalParseVersion)
             ON CONFLICT(Id) DO UPDATE SET
                 Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                 Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                 IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId, IsStarred = excluded.IsStarred,
                 ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
                 BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError,
-                Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal";
+                Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal,
+                HasAttachment = excluded.HasAttachment, MessageId = excluded.MessageId,
+                InReplyTo = excluded.InReplyTo, ReferencesText = excluded.ReferencesText,
+                LocalParseVersion = excluded.LocalParseVersion";
         var p = new Dictionary<string, SqliteParameter>();
-        foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$Recipients", "$Cc" })
+        foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$Recipients", "$Cc", "$MessageId", "$InReplyTo", "$ReferenceIds" })
             p[name] = cmd.Parameters.Add(name, SqliteType.Text);
         p["$ImapUid"] = cmd.Parameters.Add("$ImapUid", SqliteType.Integer);
         p["$PreviewState"] = cmd.Parameters.Add("$PreviewState", SqliteType.Integer);
@@ -525,6 +561,8 @@ public sealed partial class EmailStore
         p["$BodyState"] = cmd.Parameters.Add("$BodyState", SqliteType.Integer);
         p["$BodyError"] = cmd.Parameters.Add("$BodyError", SqliteType.Text);
         p["$IsLocal"] = cmd.Parameters.Add("$IsLocal", SqliteType.Integer);
+        p["$HasAttachment"] = cmd.Parameters.Add("$HasAttachment", SqliteType.Integer);
+        p["$LocalParseVersion"] = cmd.Parameters.Add("$LocalParseVersion", SqliteType.Integer);
 
         foreach (var e in emails)
         {
@@ -550,6 +588,11 @@ public sealed partial class EmailStore
             p["$BodyState"].Value = (long)e.BodyState;
             p["$BodyError"].Value = string.IsNullOrEmpty(e.BodyError) ? DBNull.Value : e.BodyError;
             p["$IsLocal"].Value = e.IsLocal ? 1 : 0;
+            p["$HasAttachment"].Value = e.HasAttachment ? 1 : 0;
+            p["$MessageId"].Value = e.MessageId ?? "";
+            p["$InReplyTo"].Value = e.InReplyTo ?? "";
+            p["$ReferenceIds"].Value = e.References ?? "";
+            p["$LocalParseVersion"].Value = (long)e.LocalParseVersion;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -649,6 +692,11 @@ public sealed partial class EmailStore
                 Recipients = r.IsDBNull(16) ? "" : r.GetString(16),
                 Cc = r.IsDBNull(17) ? "" : r.GetString(17),
                 IsLocal = !r.IsDBNull(18) && r.GetInt64(18) == 1,
+                HasAttachment = !r.IsDBNull(19) && r.GetInt64(19) == 1,
+                MessageId = r.IsDBNull(20) ? "" : r.GetString(20),
+                InReplyTo = r.IsDBNull(21) ? "" : r.GetString(21),
+                References = r.IsDBNull(22) ? "" : r.GetString(22),
+                LocalParseVersion = r.IsDBNull(23) ? 0 : (int)r.GetInt64(23),
             });
         }
         return list;

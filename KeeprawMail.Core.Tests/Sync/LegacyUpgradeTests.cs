@@ -74,8 +74,8 @@ public class LegacyUpgradeTests : IDisposable
         await _db.Repo.EnsureSchemaAsync();
         await _db.Repo.EnsureSchemaAsync(); // 迁移可重复执行
 
-        Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（v9：完整正文搜索索引 + 本地导入邮件标记 + 文件夹目录）
-        Assert.Equal(10, MailStoreSchema.SchemaVersion);
+        Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（v11：附件标记与会话归并元数据）
+        Assert.Equal(11, MailStoreSchema.SchemaVersion);
         Assert.Equal(5, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM Accounts"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState"));

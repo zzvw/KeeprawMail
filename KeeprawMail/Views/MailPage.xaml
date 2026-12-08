@@ -218,6 +218,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
                                         <!-- 发件人 -->
@@ -227,8 +228,18 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxLines="1"/>
 
+                                        <!-- 附件标记：本地完整 .eml 中有附件时显示 -->
+                                        <FontIcon Grid.Column="1"
+                                                  Glyph="&#xE723;"
+                                                  FontSize="13"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,6,0"
+                                                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                  Visibility="{x:Bind AttachmentVisibility, Mode=OneWay}"
+                                                  ToolTipService.ToolTip="有附件"/>
+
                                         <!-- 星标按钮 -->
-                                        <Button Grid.Column="1"
+                                        <Button Grid.Column="2"
                                                 Background="Transparent"
                                                 BorderThickness="0"
                                                 Padding="4"
@@ -263,6 +274,46 @@
                                                MaxLines="3"
                                                TextWrapping="Wrap"
                                                IsTextSelectionEnabled="False"/>
+
+                                    <!-- 会话：默认折叠为一行；展开后每一封成员都可单独打开 -->
+                                    <Button Padding="0,2"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            HorizontalAlignment="Left"
+                                            Visibility="{x:Bind ConversationToggleVisibility, Mode=OneWay}"
+                                            Click="ConversationToggleButton_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon Glyph="{x:Bind ConversationToggleGlyph, Mode=OneWay}" FontSize="11"/>
+                                            <TextBlock Text="{x:Bind ConversationToggleText, Mode=OneWay}"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <ItemsControl ItemsSource="{x:Bind ConversationChildren, Mode=OneWay}"
+                                                  Visibility="{x:Bind ConversationExpansionVisibility, Mode=OneWay}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="models:EmailMessage">
+                                                <Button Click="ConversationChild_Click"
+                                                        Padding="8,5"
+                                                        Margin="0,1,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        HorizontalContentAlignment="Stretch"
+                                                        Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="{x:Bind SenderName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                                            <TextBlock Text="{x:Bind Subject}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind DisplayDate}" FontSize="11" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
 
                                 <!-- 时间戳 -->

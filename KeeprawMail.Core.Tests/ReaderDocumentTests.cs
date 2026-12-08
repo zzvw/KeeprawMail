@@ -146,6 +146,118 @@ public class ReaderDocumentTests : IDisposable
         Assert.Equal(expected, LocalMailReader.SafeAttachmentFileName(input, 1));
     }
 
+
+    [Fact]
+    public void RemoteImages_AreNotLoadableByDefault_AndCanBeAllowedExplicitly()
+    {
+        var body = "<html><body><p>hello</p><img src=\"https://tracker.example/pixel.gif\" srcset=\"https://tracker.example/x1.png 1x, https://tracker.example/x2.png 2x\"><img src=https://tracker.example/unquoted.gif><div style=\"background-image:url('https://tracker.example/bg.gif')\">x</div><img src='//tracker.example/protocol.gif'><svg><image href='https://tracker.example/svg.png'></image></svg></body></html>";
+        var blocked = ReaderDocument.Build("s", "n", "a", "d", body, true);
+
+        Assert.Contains("已阻止远程图片", blocked);
+        Assert.Contains("keepraw-show-images:", blocked);
+        Assert.Contains("img-src data:", blocked);
+        Assert.DoesNotContain("https://tracker.example", blocked);
+        Assert.DoesNotContain("srcset=", blocked);
+        Assert.DoesNotContain("//tracker.example/protocol.gif", blocked);
+        Assert.DoesNotContain("<svg", blocked);
+
+        var allowed = ReaderDocument.Build("s", "n", "a", "d", body, true, allowRemoteImages: true);
+        Assert.Contains("src=\"https://tracker.example/pixel.gif\"", allowed);
+        Assert.Contains("img-src data: https: http:", allowed);
+        Assert.DoesNotContain("已阻止远程图片", allowed);
+    }
+
+    [Fact]
+    public void CidImage_UsesDecodedLocalBytes()
+    {
+        var image = new LocalMailInlineImage("pixel@local", "image/png", new byte[] { 1, 2, 3, 4 });
+        var html = ReaderDocument.Build("s", "n", "a", "d", "<html><body><img src='cid:%3Cpixel%40local%3E'></body></html>", true, inlineImages: new[] { image });
+
+        Assert.Contains("src='data:image/png;base64,AQIDBA=='", html);
+        Assert.DoesNotContain("cid:%3Cpixel", html);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Attachments_ChineseNamesNestedMultipart_AndInlineImageSeparated()
+    {
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(MimeKit.MailboxAddress.Parse("a@example.test"));
+        var html = new MimeKit.TextPart(MimeKit.Text.TextFormat.Html) { Text = "<p>正文 <img src='cid:pixel@local'></p>" };
+        var pixel = new MimeKit.MimePart("image", "png")
+        {
+            ContentId = "pixel@local",
+            FileName = "像素.png",
+            Content = new MimeKit.MimeContent(new MemoryStream(new byte[] { 9, 8, 7 })),
+            ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Inline),
+        };
+        var related = new MimeKit.MultipartRelated { html, pixel };
+        var attachment = new MimeKit.MimePart("application", "pdf")
+        {
+            FileName = "季度报告 中文.pdf",
+            Content = new MimeKit.MimeContent(new MemoryStream(System.Text.Encoding.UTF8.GetBytes("pdf-data"))),
+            ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Attachment),
+        };
+        var innerMixed = new MimeKit.Multipart("mixed") { related, attachment };
+        message.Body = new MimeKit.Multipart("mixed") { innerMixed };
+
+        var extracted = LocalMailReader.Extract(message);
+
+        var a = Assert.Single(extracted.Attachments);
+        Assert.Equal("季度报告 中文.pdf", a.FileName);
+        Assert.Equal("application/pdf", a.ContentType);
+        var inline = Assert.Single(extracted.InlineImages);
+        Assert.Equal("pixel@local", inline.ContentId);
+        Assert.Equal(new byte[] { 9, 8, 7 }, inline.Data);
+        Assert.DoesNotContain(extracted.Attachments, x => x.ContentType == "image/png");
+
+        using var stream = new MemoryStream();
+        message.WriteTo(stream);
+        var path = Path.Combine(_root, "nested.eml");
+        Directory.CreateDirectory(_root);
+        await File.WriteAllBytesAsync(path, stream.ToArray());
+        var target = Path.Combine(_root, "out.pdf");
+        await LocalMailReader.SaveAttachmentAsync(path, 0, target);
+        Assert.Equal("pdf-data", System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(target)));
+    }
+
+
+
+    [Fact]
+    public void AttachmentImage_WithContentId_RemainsAttachment()
+    {
+        var message = new MimeKit.MimeMessage();
+        var image = new MimeKit.MimePart("image", "png")
+        {
+            ContentId = "attachment-image@local",
+            FileName = "作为附件的图片.png",
+            Content = new MimeKit.MimeContent(new MemoryStream(new byte[] { 1 })),
+            ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Attachment),
+        };
+        message.Body = new MimeKit.Multipart("mixed")
+        {
+            new MimeKit.TextPart(MimeKit.Text.TextFormat.Plain) { Text = "body" },
+            image,
+        };
+
+        var extracted = LocalMailReader.Extract(message);
+
+        var attachment = Assert.Single(extracted.Attachments);
+        Assert.Equal("作为附件的图片.png", attachment.FileName);
+        Assert.Empty(extracted.InlineImages);
+    }
+
+    [Theory]
+    [InlineData("keepraw-attachment-open:2", 2, false)]
+    [InlineData("keepraw-attachment-save:3", 3, true)]
+    [InlineData("keepraw-attachment:1", 1, false)]
+    public void AttachmentLinks_ParseOpenAndSaveAs(string uri, int expectedIndex, bool expectedSaveAs)
+    {
+        Assert.True(ReaderDocument.TryParseAttachmentLink(uri, out var index, out var saveAs));
+        Assert.Equal(expectedIndex, index);
+        Assert.Equal(expectedSaveAs, saveAs);
+        Assert.False(ReaderDocument.TryParseAttachmentLink("https://example.test/keepraw-attachment-open:2", out _, out _));
+    }
+
     [Fact]
     public void NavigationFailurePage_IsReadable()
     {

@@ -120,14 +120,17 @@ public sealed partial class EmailStore
                 ins.Transaction = tx;
                 ins.CommandText = $@"
                     INSERT INTO Emails ({Columns})
-                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
+                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid, $PreviewState, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal, $HasAttachment, $MessageId, $InReplyTo, $ReferenceIds, $LocalParseVersion)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                         Date = excluded.Date, Snippet = excluded.Snippet, BodyLocalPath = excluded.BodyLocalPath,
                         IsRead = excluded.IsRead, Mailbox = excluded.Mailbox, AccountId = excluded.AccountId,
                         IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid, PreviewState = excluded.PreviewState,
                         BodySize = excluded.BodySize, BodyState = excluded.BodyState, BodyError = excluded.BodyError,
-                        Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal";
+                        Recipients = excluded.Recipients, Cc = excluded.Cc, IsLocal = excluded.IsLocal,
+                        HasAttachment = excluded.HasAttachment, MessageId = excluded.MessageId,
+                        InReplyTo = excluded.InReplyTo, ReferencesText = excluded.ReferencesText,
+                        LocalParseVersion = excluded.LocalParseVersion";
                 ins.Parameters.AddWithValue("$Id", move.DestinationId);
                 ins.Parameters.AddWithValue("$Subject", source.Subject ?? "");
                 ins.Parameters.AddWithValue("$SenderName", source.SenderName ?? "");
@@ -147,6 +150,11 @@ public sealed partial class EmailStore
                 ins.Parameters.AddWithValue("$Recipients", source.Recipients ?? "");
                 ins.Parameters.AddWithValue("$Cc", source.Cc ?? "");
                 ins.Parameters.AddWithValue("$IsLocal", source.IsLocal ? 1 : 0);
+                ins.Parameters.AddWithValue("$HasAttachment", source.HasAttachment ? 1 : 0);
+                ins.Parameters.AddWithValue("$MessageId", source.MessageId ?? "");
+                ins.Parameters.AddWithValue("$InReplyTo", source.InReplyTo ?? "");
+                ins.Parameters.AddWithValue("$ReferenceIds", source.References ?? "");
+                ins.Parameters.AddWithValue("$LocalParseVersion", source.LocalParseVersion);
                 await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
                 // 搜索文档不改变正文内容，只把所属邮件 ID 从源行迁移到目标行；这样移动完成后立刻可搜，

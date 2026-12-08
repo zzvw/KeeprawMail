@@ -132,6 +132,18 @@ namespace KeeprawMail.Models
         /// <summary>搜索上下文里的高亮范围（UTF-16 字符偏移）。</summary>
         public System.Collections.Generic.IReadOnlyList<KeeprawMail.Core.Search.SearchHighlight> SearchHighlights { get; set; } = System.Array.Empty<KeeprawMail.Core.Search.SearchHighlight>();
 
+        /// <summary>本地完整 .eml 含可保存附件时显示回形针。</summary>
+        public bool HasAttachment { get; set; }
+
+        /// <summary>RFC 5322 Message-ID，不含尖括号。</summary>
+        public string MessageId { get; set; } = string.Empty;
+
+        /// <summary>In-Reply-To 中的第一个 Message-ID。</summary>
+        public string InReplyTo { get; set; } = string.Empty;
+
+        /// <summary>References 中的 Message-ID，空格分隔。</summary>
+        public string References { get; set; } = string.Empty;
+
         /// <summary>
         /// IMAP UID（为 null 时从 Id 解析）
         /// </summary>
@@ -184,6 +196,50 @@ namespace KeeprawMail.Models
         /// 未读指示器可见性 (替代 Converter)
         /// </summary>
         public Visibility UnreadIndicatorVisibility => IsRead ? Visibility.Collapsed : Visibility.Visible;
+
+        private bool _conversationExpanded;
+        /// <summary>用户是否展开这一行里的会话成员。</summary>
+        public bool ConversationExpanded
+        {
+            get => _conversationExpanded;
+            set
+            {
+                if (SetProperty(ref _conversationExpanded, value))
+                {
+                    OnPropertyChanged(nameof(ConversationExpansionVisibility));
+                    OnPropertyChanged(nameof(ConversationToggleGlyph));
+                }
+            }
+        }
+
+        private int _conversationCount = 1;
+        /// <summary>同一会话在当前列表中的邮件数；1 表示不显示会话控件。</summary>
+        public int ConversationCount
+        {
+            get => _conversationCount;
+            set
+            {
+                if (SetProperty(ref _conversationCount, value))
+                {
+                    OnPropertyChanged(nameof(ConversationToggleVisibility));
+                    OnPropertyChanged(nameof(ConversationToggleText));
+                }
+            }
+        }
+
+        private System.Collections.Generic.IReadOnlyList<EmailMessage> _conversationChildren = new System.Collections.Generic.List<EmailMessage>();
+        /// <summary>会话中除当前代表邮件外的其它邮件，展开时显示。</summary>
+        public System.Collections.Generic.IReadOnlyList<EmailMessage> ConversationChildren
+        {
+            get => _conversationChildren;
+            set => SetProperty(ref _conversationChildren, value);
+        }
+
+        public Visibility AttachmentVisibility => HasAttachment ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ConversationToggleVisibility => ConversationCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ConversationExpansionVisibility => ConversationExpanded && ConversationCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        public string ConversationToggleGlyph => ConversationExpanded ? "" : "";
+        public string ConversationToggleText => ConversationExpanded ? "收起会话" : $"{ConversationCount} 封邮件的会话";
 
         /// <summary>
         /// 主题字体粗细 (替代 Converter)

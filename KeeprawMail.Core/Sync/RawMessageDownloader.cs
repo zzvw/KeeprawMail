@@ -74,8 +74,13 @@ public sealed class RawMessageDownloader
             return null;
         var local = await LocalMailReader.LoadAsync(existing, ct).ConfigureAwait(false);
         var size = new FileInfo(existing).Length;
-        if (row.BodyState != MailDownloadState.Complete || existing != row.BodyLocalPath || size != row.BodySize)
-            await _emails.UpdateRawMessageAsync(row.Id, existing, size, local.Snippet, ct).ConfigureAwait(false);
+        if (row.BodyState != MailDownloadState.Complete || existing != row.BodyLocalPath || size != row.BodySize
+            || row.LocalParseVersion < 1
+            || row.HasAttachment != (local.Attachments.Count > 0)
+            || (local.MessageId.Length > 0 && row.MessageId != local.MessageId)
+            || (local.InReplyTo.Length > 0 && row.InReplyTo != local.InReplyTo)
+            || (local.References.Length > 0 && row.References != local.References))
+            await _emails.UpdateRawMessageAsync(row.Id, existing, size, local.Snippet, local.Attachments.Count > 0, local.MessageId, local.InReplyTo, local.References, ct).ConfigureAwait(false);
         return RawMessageResult.Ok(existing, size, local.Snippet, true);
     }
 
@@ -107,7 +112,7 @@ public sealed class RawMessageDownloader
         }
 
         var size = new FileInfo(path).Length;
-        var updated = await _emails.UpdateRawMessageAsync(request.EmailId, path, size, content.Snippet, ct).ConfigureAwait(false);
+        var updated = await _emails.UpdateRawMessageAsync(request.EmailId, path, size, content.Snippet, content.Attachments.Count > 0, content.MessageId, content.InReplyTo, content.References, ct).ConfigureAwait(false);
         if (!updated)
         {
             _store.TryDeleteFile(path, out _);

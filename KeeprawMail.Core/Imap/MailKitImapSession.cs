@@ -92,10 +92,15 @@ public sealed class MailKitImapSession : IImapMailSession
                 Size = item.Size.HasValue ? (long)item.Size.Value : 0,
                 Recipients = AddressListFormatter.Flatten(item.Envelope.To),
                 Cc = AddressListFormatter.Flatten(item.Envelope.Cc),
+                MessageId = NormalizeMessageId(item.Envelope.MessageId),
+                InReplyTo = NormalizeMessageId(item.Envelope.InReplyTo),
             });
         }
         return list;
     }
+
+    private static string NormalizeMessageId(string? value) =>
+        (value ?? "").Trim().Trim('<', '>').Trim();
 
     public async Task<FlagFetchResult> FetchFlagsAsync(uint minUid, uint maxUid, ulong? changedSince, CancellationToken ct)
     {

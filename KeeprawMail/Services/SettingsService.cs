@@ -40,6 +40,8 @@ namespace KeeprawMail.Services
         private const string GlobalProxyHostKey = "GlobalProxyHost";
         private const string GlobalProxyPortKey = "GlobalProxyPort";
         private const string IncludeGmailAllMailPrefix = "IncludeGmailAllMail:";
+        private const string RemoteImagesSenderPrefix = "RemoteImagesAllowedSender:";
+        private const string ConversationGroupingKey = "ConversationGroupingEnabled";
 
         /// <summary>
         /// 主题变更事件
@@ -132,6 +134,31 @@ namespace KeeprawMail.Services
         public async Task SaveIncludeGmailAllMailAsync(string accountId, bool include)
         {
             await _dbContext.SaveSettingAsync(IncludeGmailAllMailPrefix + accountId, include ? "1" : "0");
+        }
+
+        /// <summary>是否按发件人记住“总是显示远程图片”。只保存邮箱地址键，不保存邮件内容。</summary>
+        public async Task<bool> GetRemoteImagesAllowedForSenderAsync(string senderAddress)
+        {
+            if (string.IsNullOrWhiteSpace(senderAddress)) return false;
+            return string.Equals(await _dbContext.GetSettingAsync(RemoteImagesSenderPrefix + senderAddress.Trim().ToLowerInvariant()), "1", System.StringComparison.Ordinal);
+        }
+
+        public async Task SaveRemoteImagesAllowedForSenderAsync(string senderAddress, bool allowed)
+        {
+            if (string.IsNullOrWhiteSpace(senderAddress)) return;
+            await _dbContext.SaveSettingAsync(RemoteImagesSenderPrefix + senderAddress.Trim().ToLowerInvariant(), allowed ? "1" : "0");
+        }
+
+        /// <summary>是否在列表中按会话合并邮件。默认开启，用户可在设置中关闭。</summary>
+        public async Task<bool> GetConversationGroupingEnabledAsync()
+        {
+            var value = await _dbContext.GetSettingAsync(ConversationGroupingKey);
+            return !string.Equals(value, "0", System.StringComparison.Ordinal);
+        }
+
+        public async Task SaveConversationGroupingEnabledAsync(bool enabled)
+        {
+            await _dbContext.SaveSettingAsync(ConversationGroupingKey, enabled ? "1" : "0");
         }
 
         /// <summary>

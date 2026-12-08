@@ -19,18 +19,19 @@ public sealed partial class MailBackupService
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
                     INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid,
-                        PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal)
+                        PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IsLocal, HasAttachment, MessageId, InReplyTo, ReferencesText, LocalParseVersion)
                     VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, $Snippet, $BodyLocalPath, $IsRead, $Mailbox, $AccountId, $IsStarred, $ImapUid,
-                        $PreviewState, $PreviewAttempts, $PreviewNextRetryAt, $PreviewAlgo, $PreviewDiag, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal)
+                        $PreviewState, $PreviewAttempts, $PreviewNextRetryAt, $PreviewAlgo, $PreviewDiag, $BodySize, $BodyState, $BodyError, $Recipients, $Cc, $IsLocal, $HasAttachment, $MessageId, $InReplyTo, $ReferenceIds, $LocalParseVersion)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject=excluded.Subject, SenderName=excluded.SenderName, SenderAddress=excluded.SenderAddress, Date=excluded.Date,
                         Snippet=excluded.Snippet, BodyLocalPath=excluded.BodyLocalPath, IsRead=excluded.IsRead, Mailbox=excluded.Mailbox,
                         AccountId=excluded.AccountId, IsStarred=excluded.IsStarred, ImapUid=excluded.ImapUid,
                         PreviewState=excluded.PreviewState, PreviewAttempts=excluded.PreviewAttempts, PreviewNextRetryAt=excluded.PreviewNextRetryAt,
                         PreviewAlgo=excluded.PreviewAlgo, PreviewDiag=excluded.PreviewDiag, BodySize=excluded.BodySize,
-                        BodyState=excluded.BodyState, BodyError=excluded.BodyError, Recipients=excluded.Recipients, Cc=excluded.Cc, IsLocal=excluded.IsLocal";
+                        BodyState=excluded.BodyState, BodyError=excluded.BodyError, Recipients=excluded.Recipients, Cc=excluded.Cc, IsLocal=excluded.IsLocal,
+                        HasAttachment=excluded.HasAttachment, MessageId=excluded.MessageId, InReplyTo=excluded.InReplyTo, ReferencesText=excluded.ReferencesText, LocalParseVersion=excluded.LocalParseVersion";
                 var p = new Dictionary<string, SqliteParameter>(StringComparer.Ordinal);
-                foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$ImapUid", "$PreviewState", "$PreviewAttempts", "$PreviewNextRetryAt", "$PreviewAlgo", "$PreviewDiag", "$BodySize", "$BodyState", "$BodyError", "$Recipients", "$Cc", "$IsLocal" })
+                foreach (var name in new[] { "$Id", "$Subject", "$SenderName", "$SenderAddress", "$Date", "$Snippet", "$BodyLocalPath", "$IsRead", "$Mailbox", "$AccountId", "$IsStarred", "$ImapUid", "$PreviewState", "$PreviewAttempts", "$PreviewNextRetryAt", "$PreviewAlgo", "$PreviewDiag", "$BodySize", "$BodyState", "$BodyError", "$Recipients", "$Cc", "$IsLocal", "$HasAttachment", "$MessageId", "$InReplyTo", "$ReferenceIds", "$LocalParseVersion" })
                     p[name] = AddParameter(cmd, name);
 
                 foreach (var e in emails)
@@ -74,6 +75,11 @@ public sealed partial class MailBackupService
                     p["$Recipients"].Value = e.Recipients;
                     p["$Cc"].Value = e.Cc;
                     p["$IsLocal"].Value = e.IsLocal ? 1 : 0;
+                    p["$HasAttachment"].Value = e.HasAttachment ? 1 : 0;
+                    p["$MessageId"].Value = e.MessageId;
+                    p["$InReplyTo"].Value = e.InReplyTo;
+                    p["$ReferenceIds"].Value = e.References;
+                    p["$LocalParseVersion"].Value = e.LocalParseVersion;
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }

@@ -136,3 +136,7 @@ LIMIT $Limit OFFSET $Offset
 - 命中上下文和高亮范围。
 - v2 旧库升级到 v7 不丢账号、邮件、`.eml` 或凭据；旧邮件进入后台索引队列。
 - 删除邮件 / 删除账号后搜索文档同步删除；FTS5 `integrity-check` 通过。
+
+## 9. 附件解析与搜索字段的一致性
+
+任务 7 后 `LocalMailReader` 同时给搜索索引和阅读页返回附件清单。搜索索引里的 `AttachmentNames` / `HasAttachment` 描述的是可保存附件，`cid:` 内嵌图片不算附件；这保证 `filename:`、`has:attachment` 与阅读页附件栏看到的是同一套 MIME 解析结果。`Emails.HasAttachment` 是列表回形针标记，`EmailSearchDocuments.HasAttachment` 是搜索过滤标记；两表都有同名列，搜索 SQL 必须显式使用 `e.` / `d.` 前缀，避免 SQLite 报列名歧义。

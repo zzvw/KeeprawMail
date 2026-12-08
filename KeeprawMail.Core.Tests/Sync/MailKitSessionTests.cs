@@ -93,6 +93,24 @@ public class MailKitSessionTests : IAsyncLifetime
     }
 
 
+
+    [Fact]
+    public async Task FetchMetadata_ParsesMessageIdAndInReplyToFromEnvelope()
+    {
+        _server.AddMailbox("INBOX");
+        var reply = Simple(1, "reply");
+        reply.InReplyTo = "parent@example.test";
+        _server.Append("INBOX", reply);
+
+        await using var session = await SessionAsync();
+        await session.OpenMailboxAsync("INBOX", CancellationToken.None);
+        var rows = await session.FetchMetadataAsync(new uint[] { 1 }, CancellationToken.None);
+
+        var row = Assert.Single(rows);
+        Assert.Equal("m1@example.test", row.MessageId);
+        Assert.Equal("parent@example.test", row.InReplyTo);
+    }
+
     [Fact]
     public async Task AppendMessage_UsesImapAppendAndReturnsUid()
     {

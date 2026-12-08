@@ -8,6 +8,8 @@ namespace KeeprawMail.Views
 {
     public sealed partial class SettingsPage : Page
     {
+        private bool _loadingConversationSetting;
+
         public SettingsPage()
         {
             this.InitializeComponent();
@@ -33,6 +35,16 @@ namespace KeeprawMail.Views
                 // 加载主题设置
                 var theme = await App.SettingsService.GetThemeAsync();
                 DarkModeToggle.IsOn = (theme == ElementTheme.Dark);
+
+                _loadingConversationSetting = true;
+                try
+                {
+                    ConversationGroupingToggle.IsOn = await App.SettingsService.GetConversationGroupingEnabledAsync();
+                }
+                finally
+                {
+                    _loadingConversationSetting = false;
+                }
 
                 // 加载账号列表
                 await LoadAccountsAsync();
@@ -124,6 +136,22 @@ namespace KeeprawMail.Views
             {
                 System.Diagnostics.Debug.WriteLine($"主题切换失败: {ex.Message}");
                 await ShowErrorDialog("主题切换失败", ex.Message);
+            }
+        }
+
+        /// <summary>会话归并开关：保存后立刻重算当前列表，不需要重启。</summary>
+        private async void ConversationGroupingToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loadingConversationSetting) return;
+            try
+            {
+                var enabled = ConversationGroupingToggle.IsOn;
+                await App.SettingsService.SaveConversationGroupingEnabledAsync(enabled);
+                App.MainViewModel.SetConversationGroupingEnabled(enabled);
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("会话设置保存失败", ex.Message);
             }
         }
 

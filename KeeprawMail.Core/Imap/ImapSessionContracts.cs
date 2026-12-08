@@ -14,6 +14,12 @@ public sealed record RemoteMessage(uint Uid, string Subject, string SenderName, 
 
     /// <summary>抄送姓名与邮箱的平铺文本。</summary>
     public string Cc { get; init; } = "";
+
+    /// <summary>RFC 5322 Message-ID，不含尖括号；服务器未提供时为空。</summary>
+    public string MessageId { get; init; } = "";
+
+    /// <summary>RFC 5322 In-Reply-To 中的第一个 Message-ID，不含尖括号；服务器未提供时为空。</summary>
+    public string InReplyTo { get; init; } = "";
 }
 
 /// <summary>一封邮件当前的 Flags。</summary>

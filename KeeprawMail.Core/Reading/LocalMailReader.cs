@@ -4,7 +4,21 @@ using MimeKit;
 namespace KeeprawMail.Core.Reading;
 
 public sealed record LocalMailAttachment(int Index, string FileName, string ContentType, long EncodedSize);
-public sealed record LocalMailContent(string Body, bool IsHtml, string Snippet, IReadOnlyList<LocalMailAttachment> Attachments);
+public sealed record LocalMailInlineImage(string ContentId, string ContentType, byte[] Data);
+public sealed record LocalMailContent(string Body, bool IsHtml, string Snippet, IReadOnlyList<LocalMailAttachment> Attachments)
+{
+    /// <summary>HTML 中 cid: 引用的内嵌图片。内容已经从本地 .eml 解码，阅读页不联网。</summary>
+    public IReadOnlyList<LocalMailInlineImage> InlineImages { get; init; } = Array.Empty<LocalMailInlineImage>();
+
+    /// <summary>RFC 5322 Message-ID，不含尖括号。</summary>
+    public string MessageId { get; init; } = "";
+
+    /// <summary>In-Reply-To 中的第一个 Message-ID，不含尖括号。</summary>
+    public string InReplyTo { get; init; } = "";
+
+    /// <summary>References 中的 Message-ID，空格分隔且不含尖括号。</summary>
+    public string References { get; init; } = "";
+}
 
 /// <summary>
 /// 从本地标准 .eml 文件解析阅读正文、列表摘要与附件。解析只读文件，不访问网络；
@@ -29,7 +43,15 @@ public static class LocalMailReader
             body = BodyTextDecoder.Decode(selected).Text;
         var attachments = new List<LocalMailAttachment>();
         CollectAttachments(message.Body, selected, attachments);
-        return new LocalMailContent(body, isHtml, SnippetBuilder.FromBody(body, isHtml), attachments);
+        var inlineImages = new List<LocalMailInlineImage>();
+        CollectInlineImages(message.Body, inlineImages);
+        return new LocalMailContent(body, isHtml, SnippetBuilder.FromBody(body, isHtml), attachments)
+        {
+            InlineImages = inlineImages,
+            MessageId = NormalizeContentId(message.MessageId),
+            InReplyTo = NormalizeContentId(message.InReplyTo),
+            References = string.Join(" ", message.References.Select(NormalizeContentId).Where(x => x.Length > 0)),
+        };
     }
 
     /// <summary>把邮件里不可信的附件名变成可用的本机文件名（不保留路径分隔符、Windows 保留名、末尾空格或点）。</summary>
@@ -141,11 +163,42 @@ public static class LocalMailReader
                 output.Add(messagePart);
                 return;
             case MimePart part:
+                if (IsInlineImage(part)) return;
                 if (part is not TextPart || IsAttachment(part) || !string.IsNullOrEmpty(part.FileName))
                     output.Add(part);
                 return;
         }
     }
+
+    private static void CollectInlineImages(MimeEntity? entity, List<LocalMailInlineImage> output)
+    {
+        switch (entity)
+        {
+            case null:
+                return;
+            case Multipart multipart:
+                foreach (var child in multipart) CollectInlineImages(child, output);
+                return;
+            case MimePart part when IsInlineImage(part) && part.Content != null:
+            {
+                var contentId = NormalizeContentId(part.ContentId);
+                if (contentId.Length == 0 || output.Any(x => x.ContentId.Equals(contentId, StringComparison.OrdinalIgnoreCase))) return;
+                using var memory = new MemoryStream();
+                part.Content.DecodeTo(memory);
+                output.Add(new LocalMailInlineImage(contentId, part.ContentType?.MimeType ?? "application/octet-stream", memory.ToArray()));
+                return;
+            }
+        }
+    }
+
+    private static bool IsInlineImage(MimePart part) =>
+        !string.IsNullOrWhiteSpace(part.ContentId)
+        && !IsAttachment(part)
+        && part.ContentType != null
+        && part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase);
+
+    public static string NormalizeContentId(string? contentId) =>
+        (contentId ?? "").Trim().Trim('<', '>').Trim();
 
     private static bool IsAttachment(MimePart part) =>
         part.ContentDisposition != null && part.ContentDisposition.Disposition.Equals("attachment", StringComparison.OrdinalIgnoreCase);

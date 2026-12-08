@@ -9,6 +9,7 @@ namespace KeeprawMail
     {
         public static ViewModels.MainViewModel MainViewModel { get; private set; } = null!;
         public static Services.SettingsService SettingsService { get; private set; } = null!;
+        public static Window? MainWindowInstance { get; private set; }
 
         public App()
         {
@@ -57,6 +58,7 @@ namespace KeeprawMail
                 // 4. 创建并显示窗口
                 System.Diagnostics.Debug.WriteLine("==> 开始创建主窗口...");
                 m_window = new MainWindow();
+                MainWindowInstance = m_window;
                 System.Diagnostics.Debug.WriteLine("==> 主窗口创建完成");
                 
                 // 5. 激活窗口

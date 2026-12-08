@@ -134,6 +134,11 @@ public sealed class LocalMailTransferService
                 IsRead = isRead,
                 IsStarred = isStarred,
                 IsLocal = true,
+                HasAttachment = content.Attachments.Count > 0,
+                MessageId = content.MessageId,
+                InReplyTo = content.InReplyTo,
+                References = content.References,
+                LocalParseVersion = 1,
             }
         }, ct).ConfigureAwait(false);
         return id;
