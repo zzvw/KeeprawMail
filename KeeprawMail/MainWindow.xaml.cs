@@ -39,10 +39,8 @@ namespace KeeprawMail
             SetTitleBar(AppTitleBar);
             if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
                 SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
-            else
-                RootGrid.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
-            RootGrid.ActualThemeChanged += (_, _) => ApplyCaptionButtonColors();
-            AppTitleBar.Loaded += (_, _) => { ApplyCaptionButtonColors(); UpdateTitleBarClickableRegions(); };
+            RootGrid.ActualThemeChanged += (_, _) => { ApplyFallbackBackground(); ApplyCaptionButtonColors(); };
+            AppTitleBar.Loaded += (_, _) => { ApplyFallbackBackground(); ApplyCaptionButtonColors(); UpdateTitleBarClickableRegions(); };
             AppTitleBar.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
             TitleBarButtons.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
             SearchHost.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
@@ -142,6 +140,15 @@ namespace KeeprawMail
         public void ShowAddAccount() => ContentFrame.Navigate(typeof(Views.AddAccountPage));
 
         public void ShowSettings() => ContentFrame.Navigate(typeof(Views.SettingsPage));
+
+        /// <summary>没有 Mica 时窗口用纯色背景；颜色跟着程序里选的深浅色主题换，不能只在启动时取一次。</summary>
+        private void ApplyFallbackBackground()
+        {
+            if (SystemBackdrop != null) return;
+            RootGrid.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(RootGrid.ActualTheme == ElementTheme.Dark
+                ? Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)
+                : Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
+        }
 
         /// <summary>系统的最小化 / 最大化 / 关闭按钮画在我们的标题栏上，图标颜色要跟着深浅色主题换。</summary>
         private void ApplyCaptionButtonColors()
