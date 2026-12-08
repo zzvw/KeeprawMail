@@ -33,6 +33,12 @@ namespace KeeprawMail.Models
         /// </summary>
         public string Email { get; set; } = string.Empty;
 
+        /// <summary>发件人显示名（可为空）。</summary>
+        public string DisplayName { get; set; } = string.Empty;
+
+        /// <summary>写信签名纯文本。</summary>
+        public string Signature { get; set; } = string.Empty;
+
         /// <summary>
         /// 服务提供商
         /// </summary>

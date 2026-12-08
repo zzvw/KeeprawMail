@@ -346,6 +346,8 @@ namespace KeeprawMail.Data
         {
             Id = a.Id,
             Email = a.Email,
+            DisplayName = a.DisplayName,
+            Signature = a.Signature,
             Provider = (int)a.Provider,
             ImapServer = a.ImapServer,
             ImapPort = a.ImapPort,
@@ -366,6 +368,8 @@ namespace KeeprawMail.Data
         {
             Id = r.Id,
             Email = r.Email,
+            DisplayName = r.DisplayName,
+            Signature = r.Signature,
             Provider = (Models.EmailProvider)r.Provider,
             ImapServer = r.ImapServer,
             ImapPort = r.ImapPort,

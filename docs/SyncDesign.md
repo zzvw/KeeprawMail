@@ -147,4 +147,30 @@
 - 删除数据库后从 `.eml` 文件夹重建，邮件数和正文内容一致；
 - 下载策略、暂停 / 继续、取消；
 - 删除、归档、移动、已读 / 未读、星标在成功、服务器拒绝、断网下服务器与本地状态一致；
-- 文件夹新增、改名（旧名称消失 + 新名称出现）、删除后的本地目录 / 邮件 / `.eml` 变化，Gmail All Mail 默认排除与设置开启，INBOX 首次同步优先，列表与当前文件夹搜索共用 `MailListScope`。
+- 文件夹新增、改名（旧名称消失 + 新名称出现）、删除后的本地目录 / 邮件 / `.eml` 变化，Gmail All Mail 默认排除与设置开启，INBOX 首次同步优先，列表与当前文件夹搜索共用 `MailListScope`；
+- 组信的多收件人、中文名字 / 主题、附件、回复头、转发附件；发件箱失败重试、SMTP 成功后 APPEND 失败不重发、重启恢复；真实 MailKit IMAP APPEND 与 `TlsMailServer` SMTP 端到端发送。
+
+## 12. 写信、发件箱与服务器草稿
+
+写信的业务规则在 Core，不在 WinUI 页面里：
+
+- `Compose/MailComposer.cs` 把收件人 / 抄送 / 密送、主题、HTML 正文、附件和可选原邮件组成 `MimeMessage`；地址支持多个以及“名字 <地址>”。
+- 纯文本部分由同一份 HTML 生成，不再写固定英文占位句。
+- 回复 / 回复全部设置 `In-Reply-To` 与合并后的 `References`；转发复制原邮件附件。
+- 账号的 `DisplayName` 与 `Signature` 在结构版本 10 加入 `Accounts`，备份恢复也保留。
+
+发送不是界面直连 SMTP：
+
+1. 点击发送后先把完整 `MimeMessage` 写成数据目录 `Outbox/<账号>/<id>.eml`，再插入 `OutgoingMessages` 行；入队成功后才关闭写信标签页。
+2. 后台 `OutboxService` 按账号串行处理队列。SMTP 成功后立刻写入 `SmtpDone`；如果随后的 IMAP APPEND 失败，重试只补已发送副本，不重发 SMTP。
+3. Gmail 由服务器自动保存已发送，客户端不再 APPEND；其它账号寻找 SPECIAL-USE 为 Sent 的文件夹，找不到时退回常见名称 `Sent` / `Sent Items` / `已发送`，仍找不到则失败原因保留在队列界面。
+4. SMTP 与服务器副本都完成后队列行和发件箱临时 `.eml` 才删除；已发送邮件随后通过正常文件夹同步落回本地。
+5. 应用退出时处于 Sending 的行，下次启动恢复为 Pending；已经完成的 SMTP / APPEND 阶段不会重做。
+
+草稿也使用标准 `.eml`：
+
+- 自动保存先写 `ComposeDrafts/<账号>/<draft>.eml`，再 IMAP APPEND 到服务器 Drafts；同一份草稿更新时先写新版本，再永久删除旧 UID，网络失败不会覆盖本机刚写的内容。
+- 服务器草稿经普通文件夹同步进入邮件列表，因此 Drafts 文件夹里能看到全部草稿；点击草稿会回到写信编辑器继续编辑。
+- 发送入队或用户明确取消后删除本地草稿映射；已知服务器 UID 的草稿也会永久删除。
+
+结构版本 10 的改动是幂等的：只给 `Accounts` 增加两列并新增 `OutgoingMessages` / `ComposeDrafts` 两张表，不删除账号、邮件、正文缓存或凭据。删除账号时，这两张表在删除账号行的同一事务内清理，对应本地目录随后删除。

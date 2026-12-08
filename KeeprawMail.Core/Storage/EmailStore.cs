@@ -120,9 +120,10 @@ public static class MailStoreSchema
     ///  * 7：Emails 增加 Recipients / Cc，新增完整正文搜索文档表、FTS 表与后台索引队列；已有邮件入队重建索引。
     ///  * 8：Emails 增加 IsLocal，标记从 .eml / mbox 导入、没有服务器 UID 语义的本地邮件，同步核对与删除不会碰这些行。
     ///  * 9：新增 Mailboxes 文件夹目录表，保存服务器可选中文件夹与 SPECIAL-USE 角色；从已有 Emails 的文件夹名回填。
+    ///  * 10：Accounts 增加 DisplayName / Signature；新增持久化发件箱 OutgoingMessages 与写信草稿映射 ComposeDrafts。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -266,6 +267,38 @@ public static class MailStoreSchema
             FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
         );";
 
+
+    /// <summary>本地持久化发件箱。邮件本身保存为数据目录里的标准 .eml，数据库只保存状态、收件人、主题与文件路径。</summary>
+    public const string OutgoingMessagesTableSql = @"
+        CREATE TABLE IF NOT EXISTS OutgoingMessages (
+            Id TEXT PRIMARY KEY,
+            AccountId TEXT NOT NULL,
+            MimePath TEXT NOT NULL,
+            ToText TEXT NOT NULL,
+            CcText TEXT NOT NULL,
+            Subject TEXT NOT NULL,
+            State INTEGER NOT NULL,
+            Error TEXT,
+            SmtpDone INTEGER NOT NULL DEFAULT 0,
+            AppendDone INTEGER NOT NULL DEFAULT 0,
+            SentMailbox TEXT,
+            CreatedAt TEXT NOT NULL,
+            UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
+        );";
+
+    /// <summary>本地写信草稿与服务器草稿 UID 的映射。草稿正文保存为标准 .eml，服务器草稿经普通文件夹同步进入邮件列表。</summary>
+    public const string ComposeDraftsTableSql = @"
+        CREATE TABLE IF NOT EXISTS ComposeDrafts (
+            Id TEXT PRIMARY KEY,
+            AccountId TEXT NOT NULL,
+            ServerMailbox TEXT,
+            ServerUid INTEGER,
+            MimePath TEXT NOT NULL,
+            UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(AccountId) REFERENCES Accounts(Id)
+        );";
+
     private const string UidIndexSql = "CREATE INDEX IF NOT EXISTS IX_Emails_Account_Mailbox_Uid ON Emails(AccountId, Mailbox, ImapUid);";
 
     /// <summary>
@@ -316,7 +349,7 @@ public static class MailStoreSchema
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
+        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = sql;
@@ -336,6 +369,14 @@ public static class MailStoreSchema
             using var cmd = c.CreateCommand();
             cmd.CommandText = "ALTER TABLE Emails ADD COLUMN IsStarred INTEGER DEFAULT 0";
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        var accountCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info(Accounts)";
+            using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false)) accountCols.Add(r.GetString(1));
         }
 
         long version;
@@ -408,6 +449,12 @@ public static class MailStoreSchema
             {
                 await ExecAsync(c, tx, EmailStore.BackfillMailboxesFromEmailsSql, ct).ConfigureAwait(false);
             }
+
+            // ---- v10：写信账号资料与持久化发件箱 / 草稿映射。只新增列与表，不影响账号凭据。----
+            if (!accountCols.Contains("DisplayName"))
+                await ExecAsync(c, tx, "ALTER TABLE Accounts ADD COLUMN DisplayName TEXT", ct).ConfigureAwait(false);
+            if (!accountCols.Contains("Signature"))
+                await ExecAsync(c, tx, "ALTER TABLE Accounts ADD COLUMN Signature TEXT", ct).ConfigureAwait(false);
 
             if (version < SchemaVersion)
                 await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);

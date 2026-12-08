@@ -146,6 +146,13 @@ public sealed class MailKitImapSession : IImapMailSession
         }
     }
 
+    public async Task<uint?> AppendMessageAsync(string mailboxName, MimeKit.MimeMessage message, bool seen, CancellationToken ct)
+    {
+        var folder = await GetFolderAsync(mailboxName, ct).ConfigureAwait(false);
+        var uid = await folder.AppendAsync(message, seen ? MessageFlags.Seen : MessageFlags.None, ct).ConfigureAwait(false);
+        return uid?.Id;
+    }
+
     public async Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct)
     {
         var namespaces = _client.PersonalNamespaces.Count > 0

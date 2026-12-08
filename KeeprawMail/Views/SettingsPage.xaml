@@ -84,6 +84,10 @@
                                         ToolTipService.ToolTip="设置此账号完整下载全部邮件、只下载最近 N 天，以及超过大小先只下邮件头"
                                         Click="EditDownloadPolicy_Click"
                                         Tag="{x:Bind Id}"/>
+                                <Button Content="显示名 / 签名"
+                                        ToolTipService.ToolTip="设置发件人显示名与写信签名"
+                                        Click="EditIdentity_Click"
+                                        Tag="{x:Bind Id}"/>
                                 <Button Content="Edit Proxy" 
                                         Click="EditAccountProxy_Click"
                                         Tag="{x:Bind Id}"/>

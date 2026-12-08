@@ -88,6 +88,10 @@ public sealed class FakeImapServer
 
     public int Opens, SearchFrom, SearchAll, MetadataFetches, MetadataMessages, FlagFetches, FlagMessages, BodyFetches, SessionsCreated, PreviewFetches, PreviewMessages, StoreOperations, MoveOperations, ExpungeOperations, MailboxLists;
     public Func<Exception>? OperationFailure { get; set; }
+    /// <summary>故障注入：只让 APPEND 失败（LIST / 其它文件夹操作仍正常）。</summary>
+    public Func<Exception>? AppendFailure { get; set; }
+    /// <summary>测试 SPECIAL-USE 缺失的服务器；关闭后 LIST 只返回 None 角色，名称回退逻辑才会被真正执行。</summary>
+    public bool InferRoles { get; set; } = true;
     public List<(string Mailbox, IReadOnlyList<uint> Uids)> PreviewRequests { get; } = new();
     public List<string> OpenOrder { get; } = new();
 
@@ -221,6 +225,35 @@ public sealed class FakeImapSession : IImapMailSession
 
     public bool SupportsUidPlus => true;
 
+    public async Task<uint?> AppendMessageAsync(string mailboxName, MimeKit.MimeMessage message, bool seen, CancellationToken ct)
+    {
+        if (_server.OperationFailure is { } fail) throw fail();
+        if (_server.AppendFailure is { } appendFail) throw appendFail();
+        var mb = Mailbox(mailboxName);
+        using var ms = new MemoryStream();
+        await message.WriteToAsync(ms, ct).ConfigureAwait(false);
+        var raw = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+        var from = message.From.Mailboxes.FirstOrDefault();
+        lock (mb)
+        {
+            var m = new FakeMessage
+            {
+                Uid = mb.UidNext++,
+                Subject = message.Subject ?? "",
+                SenderName = from?.Name ?? "",
+                SenderAddress = from?.Address ?? "",
+                Recipients = message.To.ToString(),
+                Cc = message.Cc.ToString(),
+                Date = message.Date,
+                Seen = seen,
+                ModSeq = ++mb.HighestModSeq,
+                Raw = raw,
+            };
+            mb.Messages[m.Uid] = m;
+            return m.Uid;
+        }
+    }
+
     public Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct)
     {
         Interlocked.Increment(ref _server.MailboxLists);
@@ -229,8 +262,9 @@ public sealed class FakeImapSession : IImapMailSession
         return Task.FromResult(result);
     }
 
-    private static RemoteMailboxRole InferRole(string name)
+    private RemoteMailboxRole InferRole(string name)
     {
+        if (!_server.InferRoles) return RemoteMailboxRole.None;
         if (name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Inbox;
         if (name.Equals("Trash", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Items", StringComparison.OrdinalIgnoreCase) || name.Equals("Deleted Messages", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/Trash", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Trash;
         if (name.Equals("Archive", StringComparison.OrdinalIgnoreCase) || name.Equals("[Gmail]/All Mail", StringComparison.OrdinalIgnoreCase) || name.Equals("All Mail", StringComparison.OrdinalIgnoreCase)) return RemoteMailboxRole.Archive;

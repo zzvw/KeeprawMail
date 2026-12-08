@@ -11,6 +11,10 @@ public sealed class AccountRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string Email { get; set; } = string.Empty;
+    /// <summary>发件人显示名（可空；不写时对方看到地址）。</summary>
+    public string DisplayName { get; set; } = string.Empty;
+    /// <summary>写信签名纯文本（追加在 HTML 正文末尾）。</summary>
+    public string Signature { get; set; } = string.Empty;
     public int Provider { get; set; }
     public string ImapServer { get; set; } = string.Empty;
     public int ImapPort { get; set; } = 993;
@@ -98,10 +102,10 @@ public sealed class AccountRepository
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"
-            INSERT INTO Accounts (Id, Email, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
-            VALUES ($Id, $Email, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
+            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
+            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
             ON CONFLICT(Id) DO UPDATE SET
-                Email = excluded.Email, Provider = excluded.Provider,
+                Email = excluded.Email, DisplayName = excluded.DisplayName, Signature = excluded.Signature, Provider = excluded.Provider,
                 ImapServer = excluded.ImapServer, ImapPort = excluded.ImapPort,
                 SmtpServer = excluded.SmtpServer, SmtpPort = excluded.SmtpPort,
                 Password = '', OAuthToken = '', RefreshToken = '', TokenExpiration = excluded.TokenExpiration,
@@ -111,6 +115,8 @@ public sealed class AccountRepository
         // 编辑账号（改代理等）就会把该账号的本地邮件全部清空。UPSERT 原地更新，不触发删除。
         cmd.Parameters.AddWithValue("$Id", account.Id);
         cmd.Parameters.AddWithValue("$Email", account.Email);
+        cmd.Parameters.AddWithValue("$DisplayName", account.DisplayName);
+        cmd.Parameters.AddWithValue("$Signature", account.Signature);
         cmd.Parameters.AddWithValue("$Provider", account.Provider);
         cmd.Parameters.AddWithValue("$ImapServer", account.ImapServer);
         cmd.Parameters.AddWithValue("$ImapPort", account.ImapPort);
@@ -139,7 +145,7 @@ public sealed class AccountRepository
             await c.OpenAsync(ct).ConfigureAwait(false);
             using var cmd = c.CreateCommand();
             cmd.CommandText = @"
-                SELECT Id, Email, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort,
+                SELECT Id, Email, IFNULL(DisplayName, ''), IFNULL(Signature, ''), Provider, ImapServer, ImapPort, SmtpServer, SmtpPort,
                        Password, OAuthToken, RefreshToken, TokenExpiration,
                        ProxyType, ProxyHost, ProxyPort,
                        IFNULL(CredentialVersion, 0), AuthType
@@ -147,11 +153,11 @@ public sealed class AccountRepository
             using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                var version = r.GetInt32(14);
-                var legacyPassword = r.IsDBNull(7) ? "" : r.GetString(7);
-                var legacyAccess = r.IsDBNull(8) ? "" : r.GetString(8);
-                var legacyRefresh = r.IsDBNull(9) ? "" : r.GetString(9);
-                var storedAuth = r.IsDBNull(15) ? "" : r.GetString(15);
+                var version = r.GetInt32(16);
+                var legacyPassword = r.IsDBNull(9) ? "" : r.GetString(9);
+                var legacyAccess = r.IsDBNull(10) ? "" : r.GetString(10);
+                var legacyRefresh = r.IsDBNull(11) ? "" : r.GetString(11);
+                var storedAuth = r.IsDBNull(17) ? "" : r.GetString(17);
                 var authType = storedAuth.Length > 0
                     ? storedAuth
                     : (legacyRefresh.Length > 0 || legacyAccess.Length > 0 ? AccountAuthTypes.OAuth2 : AccountAuthTypes.Password);
@@ -160,14 +166,16 @@ public sealed class AccountRepository
                 {
                     Id = r.GetString(0),
                     Email = r.GetString(1),
-                    Provider = r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                    ImapServer = r.IsDBNull(3) ? "" : r.GetString(3),
-                    ImapPort = r.IsDBNull(4) ? 993 : r.GetInt32(4),
-                    SmtpServer = r.IsDBNull(5) ? "" : r.GetString(5),
-                    SmtpPort = r.IsDBNull(6) ? 465 : r.GetInt32(6),
-                    ProxyType = r.IsDBNull(11) ? "GLOBAL" : r.GetString(11),
-                    ProxyHost = r.IsDBNull(12) ? "" : r.GetString(12),
-                    ProxyPort = r.IsDBNull(13) ? 0 : r.GetInt32(13),
+                    DisplayName = r.GetString(2),
+                    Signature = r.GetString(3),
+                    Provider = r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                    ImapServer = r.IsDBNull(5) ? "" : r.GetString(5),
+                    ImapPort = r.IsDBNull(6) ? 993 : r.GetInt32(6),
+                    SmtpServer = r.IsDBNull(7) ? "" : r.GetString(7),
+                    SmtpPort = r.IsDBNull(8) ? 465 : r.GetInt32(8),
+                    ProxyType = r.IsDBNull(13) ? "GLOBAL" : r.GetString(13),
+                    ProxyHost = r.IsDBNull(14) ? "" : r.GetString(14),
+                    ProxyPort = r.IsDBNull(15) ? 0 : r.GetInt32(15),
                     CredentialVersion = version,
                     AuthType = authType,
                 };
@@ -177,7 +185,7 @@ public sealed class AccountRepository
                     account.Password = legacyPassword;
                     if (legacyRefresh.Length > 0 || legacyAccess.Length > 0)
                     {
-                        var exp = r.IsDBNull(10) || !DateTimeOffset.TryParse(r.GetString(10), out var e) ? DateTimeOffset.MinValue : e;
+                        var exp = r.IsDBNull(12) || !DateTimeOffset.TryParse(r.GetString(12), out var e) ? DateTimeOffset.MinValue : e;
                         account.PendingOAuthTokens = new OAuthTokenSet(legacyRefresh, legacyAccess.Length > 0 ? legacyAccess : null, exp);
                     }
                 }
@@ -251,6 +259,15 @@ public sealed class AccountRepository
                     await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
+                foreach (var table in new[] { "OutgoingMessages", "ComposeDrafts" })
+                using (var del = c.CreateCommand())
+                {
+                    del.Transaction = tx;
+                    del.CommandText = $"DELETE FROM {table} WHERE AccountId = $Id";
+                    del.Parameters.AddWithValue("$Id", accountId);
+                    await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
                 using (var del = c.CreateCommand())
                 {
                     del.Transaction = tx;
@@ -299,6 +316,22 @@ public sealed class AccountRepository
             {
                 if (!bodyCache.TryDeleteDirectory(dir, out _))
                     pending.Add((CleanupKinds.Directory, dir));
+            }
+
+            // 发件箱和写信草稿在数据根目录下、与 Emails 正文目录平级；数据库行已删，目录按同一账号清理。
+            var dataRoot = Directory.GetParent(bodyCache.Root)?.FullName;
+            if (dataRoot != null)
+            {
+                var dataCache = new AppFileCache(dataRoot);
+                foreach (var dir in new[]
+                {
+                    Path.Combine(dataRoot, "Outbox", RawMailStore.EncodeSegment(accountId)),
+                    Path.Combine(dataRoot, "ComposeDrafts", RawMailStore.EncodeSegment(accountId)),
+                })
+                {
+                    if (dataCache.IsInside(dir) && Directory.Exists(dir) && !dataCache.TryDeleteDirectory(dir, out _))
+                        pending.Add((CleanupKinds.Directory, dir));
+                }
             }
         }
 

@@ -17,6 +17,10 @@ public sealed class BackupRestoreTests
     public async Task ExportImport_RoundTrip_PreservesCountContentAndFlags()
     {
         using var source = await new SyncTestDb().WithAccountsAsync(AccountId);
+        var backupAccount = Assert.Single(await source.Repo.GetAllAsync());
+        backupAccount.DisplayName = "张三";
+        backupAccount.Signature = "祝好\n张三";
+        await source.Repo.SaveAsync(backupAccount);
         var rawBytes = new[] { RawMessage(11, "发票 123", read: true), RawMessage(12, "Starred notice", read: false) };
         var rows = new List<StoredEmail>();
         for (var i = 0; i < rawBytes.Length; i++)
@@ -76,6 +80,9 @@ public sealed class BackupRestoreTests
         using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT SettingValue FROM AppSettings WHERE SettingKey='AppTheme'";
         Assert.Equal("Dark", await cmd.ExecuteScalarAsync());
+        var restoredAccount = Assert.Single(await target.Repo.GetAllAsync());
+        Assert.Equal("张三", restoredAccount.DisplayName);
+        Assert.Equal("祝好\n张三", restoredAccount.Signature);
         var state = await new MailboxSyncStateStore(target.Cs).GetAsync(AccountId, "INBOX");
         Assert.NotNull(state);
         Assert.Equal((uint)777, state!.UidValidity);

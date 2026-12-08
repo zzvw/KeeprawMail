@@ -31,6 +31,8 @@ public sealed class TlsMailServer : IAsyncDisposable
     public int TlsHandshakes;
     public int AuthSuccesses;
     public int MessagesReceived;
+    /// <summary>SMTP DATA 收到的邮件文本（CRLF 行重组；测试用于解析邮件，不记录凭据）。</summary>
+    public ConcurrentQueue<string> MessageTexts { get; } = new();
 
     public TlsMailServer(MailProtocol protocol, TlsMode mode, X509Certificate2 cert, params string[] acceptedTokens)
     {
@@ -164,7 +166,10 @@ public sealed class TlsMailServer : IAsyncDisposable
                 {
                     await w.WriteLineAsync("354 Go ahead");
                     string? d;
-                    while ((d = await r.ReadLineAsync(_cts.Token)) != null && d != ".") { }
+                    var dataLines = new List<string>();
+                    while ((d = await r.ReadLineAsync(_cts.Token)) != null && d != ".")
+                        dataLines.Add(d.StartsWith("..", StringComparison.Ordinal) ? d[1..] : d);
+                    MessageTexts.Enqueue(string.Join("\r\n", dataLines) + "\r\n");
                     Interlocked.Increment(ref MessagesReceived);
                     await w.WriteLineAsync("250 2.0.0 OK queued");
                 }

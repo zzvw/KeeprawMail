@@ -92,6 +92,23 @@ public class MailKitSessionTests : IAsyncLifetime
         Assert.Equal(RemoteMailboxRole.None, rows.Single(x => x.Name == "Projects/2026").Role);
     }
 
+
+    [Fact]
+    public async Task AppendMessage_UsesImapAppendAndReturnsUid()
+    {
+        _server.AddMailbox("Sent").SpecialUse = "Sent";
+        await using var session = await SessionAsync();
+        var message = Simple(1, "APPEND 测试");
+
+        var uid = await session.AppendMessageAsync("Sent", message, seen: true, CancellationToken.None);
+
+        Assert.Equal(1u, uid);
+        var stored = Assert.Single(_server.Mailboxes["Sent"].Messages);
+        Assert.True(stored.Seen);
+        Assert.Equal("APPEND 测试", stored.Parsed.Subject);
+        Assert.Contains(_server.Commands, c => c.StartsWith("APPEND ", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task EndToEnd_FirstSync_Incremental_AndNoChange_UseUidCommandsOnly()
     {
