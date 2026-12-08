@@ -1131,31 +1131,29 @@ namespace KeeprawMail.Views
                 ReplaceDraftUid = replaceDraftUid,
             };
 
-            var webView = new WebView2
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch
-            };
-            var tabContent = new Grid
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                RowDefinitions =
-                {
-                    new RowDefinition { Height = GridLength.Auto },
-                    new RowDefinition { Height = new GridLength(1, GridUnitType.Star) },
-                }
-            };
-            Grid.SetRow(webView, 1);
-            tabContent.Children.Add(webView);
-            await AddComposePluginBarAsync(webView, tabContent);
+            var view = new Controls.ComposeView();
             var tabItem = new TabViewItem
             {
                 Header = string.IsNullOrEmpty(subject) ? "新邮件" : TruncateString(subject, 30),
-                Content = tabContent,
+                Content = view,
                 Tag = state,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Edit }
             };
+            view.SendRequested += async (_, form) => await SendComposedAsync(state, form, view, tabItem);
+            view.DiscardRequested += async (_, _) =>
+            {
+                try
+                {
+                    await DeleteComposeDraftAsync(state);
+                    CloseComposeTab(tabItem);
+                }
+                catch (Exception ex)
+                {
+                    view.ShowError("草稿没有丢弃", ex.Message);
+                    DiagnosticLog.Write("compose", $"discard failed: {ex.GetType().Name}: {ex.Message}");
+                }
+            };
+            view.AutosaveRequested += async (_, form) => await SaveServerDraftAsync(state, form);
             EmailTabView.TabItems.Add(tabItem);
             EmailTabView.SelectedItem = tabItem;
             PlaceholderText.Visibility = Visibility.Collapsed;
@@ -1164,108 +1162,38 @@ namespace KeeprawMail.Views
 
             try
             {
-                await webView.EnsureCoreWebView2Async();
-                webView.WebMessageReceived += async (s, e) =>
-                {
-                    await HandleWebViewMessage(e.WebMessageAsJson, tabItem, webView);
-                };
-                var htmlPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ComposeTab.html");
-                if (!System.IO.File.Exists(htmlPath))
-                {
-                    ViewModel.StatusMessage = "写信编辑器文件不存在。";
-                    return;
-                }
-                webView.Source = new Uri(htmlPath);
-                webView.NavigationCompleted += async (s, args) =>
-                {
-                    if (!args.IsSuccess) return;
-                    await System.Threading.Tasks.Task.Delay(300);
-                    var suggestions = await new Data.DatabaseContext().CreateEmailStore().GetAddressSuggestionsAsync(account.Id);
-                    var attachmentArray = new System.Text.Json.Nodes.JsonArray();
-                    if (initialAttachments != null)
-                    {
-                        foreach (var attachment in initialAttachments)
-                        {
-                            attachmentArray.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
-                            {
-                                ["name"] = attachment.FileName,
-                                ["type"] = attachment.ContentType,
-                                ["size"] = attachment.Content.LongLength,
-                                ["data"] = Convert.ToBase64String(attachment.Content),
-                            });
-                        }
-                    }
-                    var suggestionArray = new System.Text.Json.Nodes.JsonArray();
-                    foreach (var suggestion in suggestions) suggestionArray.Add((System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(suggestion)!);
-                    var initData = new System.Text.Json.Nodes.JsonObject
-                    {
-                        ["type"] = "init",
-                        ["data"] = new System.Text.Json.Nodes.JsonObject
-                        {
-                            ["draftId"] = draftId,
-                            ["to"] = to ?? "",
-                            ["cc"] = cc ?? "",
-                            ["bcc"] = bcc ?? "",
-                            ["subject"] = subject ?? "",
-                            ["body"] = body ?? "",
-                            ["attachments"] = attachmentArray,
-                            ["addressSuggestions"] = suggestionArray,
-                        }
-                    };
-                    webView.CoreWebView2.PostWebMessageAsJson(initData.ToJsonString());
-                };
+                await AddComposePluginButtonsAsync(view);
+                var suggestions = await new Data.DatabaseContext().CreateEmailStore().GetAddressSuggestionsAsync(account.Id);
+                var from = string.IsNullOrEmpty(account.DisplayName) ? account.Email : $"{account.DisplayName} <{account.Email}>";
+                await view.LoadAsync(from,
+                    new ComposeForm(to ?? "", cc ?? "", bcc ?? "", subject ?? "", body ?? "", initialAttachments ?? Array.Empty<ComposeAttachment>()),
+                    suggestions);
             }
             catch (Exception ex)
             {
+                view.ShowError("写信页没有准备好", ex.Message);
                 ViewModel.StatusMessage = $"写信编辑器初始化失败：{ex.Message}";
             }
         }
 
         private static ComposeTabState? ComposeState(TabViewItem tabItem) => tabItem.Tag as ComposeTabState;
 
-        /// <summary>
-        /// 处理来自 WebView2 的消息。发送先入本地发件箱；后台联网失败不会丢掉邮件。
-        /// </summary>
-        private async System.Threading.Tasks.Task HandleWebViewMessage(string jsonMessage, TabViewItem tabItem, WebView2 webView)
+        /// <summary>发送先入本地发件箱；后台联网失败不会丢掉邮件。入队失败时写信页留着，并在页面顶部显示原因。</summary>
+        private async System.Threading.Tasks.Task SendComposedAsync(ComposeTabState state, ComposeForm form, Controls.ComposeView view, TabViewItem tabItem)
         {
+            view.SetSending(true);
             try
             {
-                var message = System.Text.Json.JsonDocument.Parse(jsonMessage);
-                var type = message.RootElement.GetProperty("type").GetString();
-                var state = ComposeState(tabItem);
-                if (state == null) return;
-
-                if (type == "send")
-                {
-                    var data = message.RootElement.GetProperty("data");
-                    try
-                    {
-                        var (account, mimeMessage) = await BuildMimeMessageAsync(state, data, requireRecipient: true, includeSignature: true);
-                        await ViewModel.EnqueueOutgoingAsync(account, mimeMessage);
-                        await DeleteComposeDraftAsync(state);
-                        await SendResultToWebView(webView, true, "");
-                        CloseComposeTab(tabItem);
-                    }
-                    catch (Exception ex)
-                    {
-                        await SendResultToWebView(webView, false, ex.Message);
-                    }
-                }
-                else if (type == "cancel")
-                {
-                    await DeleteComposeDraftAsync(state);
-                    CloseComposeTab(tabItem);
-                }
-                else if (type == "autosave")
-                {
-                    var data = message.RootElement.GetProperty("data");
-                    await SaveServerDraftAsync(state, data);
-                }
+                var (account, mimeMessage) = await BuildMimeMessageAsync(state, form, requireRecipient: true, includeSignature: true);
+                await ViewModel.EnqueueOutgoingAsync(account, mimeMessage);
+                await DeleteComposeDraftAsync(state);
+                CloseComposeTab(tabItem);
             }
             catch (Exception ex)
             {
-                ViewModel.StatusMessage = $"写信操作失败：{ex.Message}";
-                DiagnosticLog.Write("compose", $"webview message failed: {ex.GetType().Name}: {ex.Message}");
+                view.SetSending(false);
+                view.ShowError("发送失败", ex.Message);
+                DiagnosticLog.Write("compose", $"send failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -1284,7 +1212,7 @@ namespace KeeprawMail.Views
 
         private async System.Threading.Tasks.Task<(AccountProfile Account, MimeKit.MimeMessage Message)> BuildMimeMessageAsync(
             ComposeTabState state,
-            System.Text.Json.JsonElement data,
+            ComposeForm form,
             bool requireRecipient,
             bool includeSignature)
         {
@@ -1293,56 +1221,24 @@ namespace KeeprawMail.Views
             if (original == null && !string.IsNullOrEmpty(state.OriginalPath) && System.IO.File.Exists(state.OriginalPath))
                 original = await MimeKit.MimeMessage.LoadAsync(state.OriginalPath);
 
-            var message = MailComposer.Build(new ComposeRequest(
+            var message = MailComposer.Build(form.ToRequest(
                 account.Email,
                 account.DisplayName,
                 includeSignature ? account.Signature : null,
-                JsonString(data, "to"),
-                JsonString(data, "cc"),
-                JsonString(data, "bcc"),
-                JsonString(data, "subject"),
-                JsonString(data, "body"),
-                ReadAttachments(data),
                 original,
                 state.Kind,
                 requireRecipient));
             return (account, message);
         }
 
-        private static string JsonString(System.Text.Json.JsonElement data, string name) =>
-            data.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
-
-        private static IReadOnlyList<ComposeAttachment> ReadAttachments(System.Text.Json.JsonElement data)
-        {
-            if (!data.TryGetProperty("attachments", out var array) || array.ValueKind != System.Text.Json.JsonValueKind.Array)
-                return Array.Empty<ComposeAttachment>();
-            var result = new List<ComposeAttachment>();
-            foreach (var item in array.EnumerateArray())
-            {
-                var name = JsonString(item, "name");
-                var type = JsonString(item, "type");
-                var base64 = JsonString(item, "data");
-                if (name.Length == 0 || base64.Length == 0) continue;
-                result.Add(new ComposeAttachment(name, type.Length == 0 ? "application/octet-stream" : type, Convert.FromBase64String(base64)));
-            }
-            return result;
-        }
-
-        private static bool HtmlHasNoVisibleText(string html)
-        {
-            return string.IsNullOrWhiteSpace(System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", ""));
-        }
-
         /// <summary>草稿先写本机 .eml，再 APPEND 到服务器 Drafts；旧服务器草稿被替换，不是只保留最近一份本机文件。</summary>
-        private async System.Threading.Tasks.Task SaveServerDraftAsync(ComposeTabState state, System.Text.Json.JsonElement data)
+        private async System.Threading.Tasks.Task SaveServerDraftAsync(ComposeTabState state, ComposeForm form)
         {
             if (!await state.SaveLock.WaitAsync(0)) return;
             try
             {
-                if (JsonString(data, "to").Length == 0 && JsonString(data, "cc").Length == 0 && JsonString(data, "bcc").Length == 0
-                    && JsonString(data, "subject").Length == 0 && HtmlHasNoVisibleText(JsonString(data, "body")) && ReadAttachments(data).Count == 0)
-                    return;
-                var (account, mimeMessage) = await BuildMimeMessageAsync(state, data, requireRecipient: false, includeSignature: false);
+                if (form.IsBlank) return;
+                var (account, mimeMessage) = await BuildMimeMessageAsync(state, form, requireRecipient: false, includeSignature: false);
                 var service = new ServerDraftService(new ComposeDraftStore(new Data.DatabaseContext().ConnectionString), Data.AppPaths.Root);
                 await service.SaveAsync(state.DraftId, account.Id, mimeMessage,
                     ct => Services.ImapService.OpenSessionAsync(account, ct),
@@ -1385,25 +1281,5 @@ namespace KeeprawMail.Views
             }
         }
 
-        /// <summary>
-        /// 向 WebView2 发送发送结果
-        /// </summary>
-        private System.Threading.Tasks.Task SendResultToWebView(WebView2 webView, bool success, string error)
-        {
-            // Native AOT 安全：不使用反射序列化匿名类型
-            var resultData = new System.Text.Json.Nodes.JsonObject
-            {
-                ["type"] = "sendResult",
-                ["data"] = new System.Text.Json.Nodes.JsonObject
-                {
-                    ["success"] = success,
-                    ["error"] = error
-                }
-            };
-
-            var json = resultData.ToJsonString();
-            webView.CoreWebView2.PostWebMessageAsJson(json);
-            return System.Threading.Tasks.Task.CompletedTask;
-        }
     }
 }
