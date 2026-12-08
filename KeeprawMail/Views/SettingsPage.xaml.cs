@@ -10,6 +10,15 @@ namespace KeeprawMail.Views
     {
         private bool _loadingConversationSetting;
         private bool _loadingGeneralSettings;
+        private bool _loadingMcpSettings;
+
+        private static readonly (string Capability, string Title, string Description)[] McpCapabilities =
+        {
+            (KeeprawMail.Core.ExternalAccess.ExternalCapabilities.MailListRead, "读邮件列表", "可以读取授权账号的邮件主题、收发件人、时间、已读 / 星标 / 附件标记，不含摘要和正文。"),
+            (KeeprawMail.Core.ExternalAccess.ExternalCapabilities.MailSearch, "搜索邮件", "可以使用本地全文索引搜索邮件。注意：搜索结果能间接探测正文内容。"),
+            (KeeprawMail.Core.ExternalAccess.ExternalCapabilities.MailBodyRead, "读邮件正文", "可以读取已经完整下载到本机的正文和附件名。MCP 不会因为读取而悄悄联网下载缺失正文。"),
+            (KeeprawMail.Core.ExternalAccess.ExternalCapabilities.MailDraftCreate, "创建草稿", "可以连接邮箱服务器，在 Drafts 文件夹创建草稿；不会直接发送。"),
+        };
 
         public SettingsPage()
         {
@@ -47,6 +56,7 @@ namespace KeeprawMail.Views
                     CloseToTrayToggle.IsOn = await App.SettingsService.GetCloseToTrayAsync();
                     StartupToggle.IsOn = Services.StartupRegistration.IsEnabled();
                     PollMinutesNumberBox.Value = await App.SettingsService.GetAutoReceivePollMinutesAsync();
+                    McpToggle.IsOn = await App.SettingsService.GetMcpEnabledAsync();
                     NotificationErrorText.Text = App.NotificationRegistrationError ?? "";
                     NotificationErrorText.Visibility = string.IsNullOrEmpty(App.NotificationRegistrationError) ? Visibility.Collapsed : Visibility.Visible;
                 }
@@ -56,8 +66,9 @@ namespace KeeprawMail.Views
                     _loadingGeneralSettings = false;
                 }
 
-                // 加载账号列表
+                // 加载账号列表和 MCP profiles
                 await LoadAccountsAsync();
+                await LoadMcpProfilesAsync();
 
                 // 加载全局代理设置
                 var proxy = await App.SettingsService.GetGlobalProxyAsync();
@@ -234,6 +245,232 @@ namespace KeeprawMail.Views
             {
                 await ShowErrorDialog("会话设置保存失败", ex.Message);
             }
+        }
+
+        private async void McpToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loadingGeneralSettings || _loadingMcpSettings) return;
+            var enabled = McpToggle.IsOn;
+            try
+            {
+                await App.SettingsService.SaveMcpEnabledAsync(enabled);
+                await Services.McpHostService.ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                _loadingMcpSettings = true;
+                try { McpToggle.IsOn = !enabled; }
+                finally { _loadingMcpSettings = false; }
+                await ShowErrorDialog("MCP 设置保存失败", ex.Message);
+            }
+        }
+
+        private async void CreateMcpProfile_Click(object sender, RoutedEventArgs e)
+        {
+            var nameBox = new TextBox { PlaceholderText = "例如 claude-desktop 或 cursor" };
+            var dialog = new ContentDialog
+            {
+                Title = "新建 MCP profile",
+                Content = nameBox,
+                PrimaryButtonText = "创建",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.Content.XamlRoot,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            var name = nameBox.Text.Trim();
+            if (name.Length == 0)
+            {
+                await ShowErrorDialog("验证失败", "profile 名称不能为空。");
+                return;
+            }
+            try
+            {
+                var db = new Data.DatabaseContext();
+                var store = new KeeprawMail.Core.ExternalAccess.ExternalPermissionStore(db.ConnectionString);
+                await store.CreatePrincipalAsync(KeeprawMail.Core.ExternalAccess.ExternalPrincipalTypes.Mcp, name);
+                await LoadMcpProfilesAsync();
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("创建 MCP profile 失败", ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadMcpProfilesAsync()
+        {
+            if (McpProfilesPanel == null) return;
+            _loadingMcpSettings = true;
+            try
+            {
+                McpProfilesPanel.Children.Clear();
+                var db = new Data.DatabaseContext();
+                var store = new KeeprawMail.Core.ExternalAccess.ExternalPermissionStore(db.ConnectionString);
+                var profiles = await store.GetPrincipalsAsync(KeeprawMail.Core.ExternalAccess.ExternalPrincipalTypes.Mcp);
+                var accounts = await db.GetAccountsAsync();
+
+                if (profiles.Count == 0)
+                {
+                    McpProfilesPanel.Children.Add(new TextBlock
+                    {
+                        Text = "还没有 MCP profile。新建后把连接命令复制到 Claude Desktop、Cursor 等外部客户端；profile 默认停用且没有任何授权。",
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"],
+                    });
+                    return;
+                }
+
+                foreach (var profile in profiles)
+                {
+                    var grants = await store.GetGrantsAsync(profile.Type, profile.Id);
+                    var content = new StackPanel { Spacing = 12 };
+
+                    var enabledToggle = new ToggleSwitch
+                    {
+                        Header = "启用这个 profile",
+                        IsOn = profile.Enabled,
+                        OffContent = "停用",
+                        OnContent = "启用",
+                    };
+                    enabledToggle.Toggled += async (_, _) =>
+                    {
+                        if (_loadingMcpSettings) return;
+                        try
+                        {
+                            await store.SetEnabledAsync(profile.Type, profile.Id, enabledToggle.IsOn);
+                            await Services.McpHostService.ReloadAsync();
+                            await LoadMcpProfilesAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            await ShowErrorDialog("profile 状态保存失败", ex.Message);
+                            await LoadMcpProfilesAsync();
+                        }
+                    };
+                    content.Children.Add(enabledToggle);
+
+                    var command = Services.McpHostService.BridgeCommandFor(profile.Id);
+                    content.Children.Add(new TextBlock { Text = "连接命令（复制到外部 AI 客户端的 MCP 配置）：", TextWrapping = TextWrapping.Wrap });
+                    var commandBox = new TextBox { Text = command, IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
+                    content.Children.Add(commandBox);
+                    var copyButton = new Button { Content = "复制连接命令" };
+                    copyButton.Click += (_, _) =>
+                    {
+                        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                        package.SetText(command);
+                        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+                    };
+                    content.Children.Add(copyButton);
+                    content.Children.Add(new TextBlock
+                    {
+                        Text = "命名管道：" + Services.McpHostService.PipeNameFor(profile.Id) + "（只允许当前 Windows 用户连接，不监听 TCP/HTTP 端口）",
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = 12,
+                    });
+
+                    foreach (var capability in McpCapabilities)
+                    {
+                        content.Children.Add(BuildCapabilityEditor(store, profile.Id, capability, grants, accounts));
+                    }
+
+                    var deleteButton = new Button { Content = "删除 profile" };
+                    deleteButton.Click += async (_, _) =>
+                    {
+                        var confirm = new ContentDialog
+                        {
+                            Title = "删除 MCP profile",
+                            Content = "会删除这个 profile 的全部授权，并断开它正在使用的 MCP 连接。外部客户端里的配置也要手动删除。",
+                            PrimaryButtonText = "删除",
+                            CloseButtonText = "取消",
+                            DefaultButton = ContentDialogButton.Close,
+                            XamlRoot = this.Content.XamlRoot,
+                        };
+                        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                        try
+                        {
+                            await store.DeletePrincipalAsync(profile.Type, profile.Id);
+                            await Services.McpHostService.ReloadAsync();
+                            await LoadMcpProfilesAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            await ShowErrorDialog("删除 MCP profile 失败", ex.Message);
+                        }
+                    };
+                    content.Children.Add(deleteButton);
+
+                    McpProfilesPanel.Children.Add(new Expander
+                    {
+                        Header = profile.DisplayName + (profile.Enabled ? "（已启用）" : "（已停用，无任何权限）"),
+                        Content = content,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("加载 MCP 设置失败", ex.Message);
+            }
+            finally
+            {
+                _loadingMcpSettings = false;
+            }
+        }
+
+        private UIElement BuildCapabilityEditor(
+            KeeprawMail.Core.ExternalAccess.ExternalPermissionStore store,
+            string profileId,
+            (string Capability, string Title, string Description) capability,
+            System.Collections.Generic.List<KeeprawMail.Core.ExternalAccess.ExternalPermissionGrant> grants,
+            System.Collections.Generic.List<Models.AccountProfile> accounts)
+        {
+            var panel = new StackPanel { Spacing = 6 };
+            panel.Children.Add(new TextBlock { Text = capability.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock { Text = capability.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+
+            var wildcard = new ToggleSwitch
+            {
+                Header = "允许全部账号",
+                IsOn = grants.Any(g => g.Capability == capability.Capability && g.AccountId == null),
+            };
+            wildcard.Toggled += async (_, _) =>
+            {
+                if (_loadingMcpSettings) return;
+                try
+                {
+                    await store.SetGrantAsync(KeeprawMail.Core.ExternalAccess.ExternalPrincipalTypes.Mcp, profileId, capability.Capability, null, wildcard.IsOn);
+                }
+                catch (Exception ex)
+                {
+                    await ShowErrorDialog("授权保存失败", ex.Message);
+                    await LoadMcpProfilesAsync();
+                }
+            };
+            panel.Children.Add(wildcard);
+
+            foreach (var account in accounts)
+            {
+                var accountToggle = new ToggleSwitch
+                {
+                    Header = account.Email,
+                    IsOn = grants.Any(g => g.Capability == capability.Capability && g.AccountId == account.Id),
+                };
+                accountToggle.Toggled += async (_, _) =>
+                {
+                    if (_loadingMcpSettings) return;
+                    try
+                    {
+                        await store.SetGrantAsync(KeeprawMail.Core.ExternalAccess.ExternalPrincipalTypes.Mcp, profileId, capability.Capability, account.Id, accountToggle.IsOn);
+                    }
+                    catch (Exception ex)
+                    {
+                        await ShowErrorDialog("授权保存失败", ex.Message);
+                        await LoadMcpProfilesAsync();
+                    }
+                };
+                panel.Children.Add(accountToggle);
+            }
+            return panel;
         }
 
         /// <summary>

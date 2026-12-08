@@ -118,6 +118,7 @@ namespace KeeprawMail
             ViewModel.UnreadTotalChanged -= OnUnreadTotalChanged;
             _tray?.Dispose();
             _tray = null;
+            Services.McpHostService.ShutdownAsync().GetAwaiter().GetResult();
             App.MainViewModel.ShutdownAsync().GetAwaiter().GetResult();
         }
 

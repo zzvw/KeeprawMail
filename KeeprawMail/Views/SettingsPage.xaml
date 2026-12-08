@@ -49,6 +49,20 @@
                 </StackPanel>
             </StackPanel>
 
+            <TextBlock Text="插件与 MCP" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
+            <TextBlock Text="MCP 默认关闭。外部 AI 客户端拿到邮件内容后，可能把内容发送到它自己的云端。KeeprawMail 只能控制哪些内容通过 MCP 离开本程序，不能控制外部客户端之后如何使用这些内容。搜索权限本身能探测正文内容。"
+                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                       TextWrapping="Wrap"/>
+            <StackPanel Spacing="12">
+                <ToggleSwitch x:Name="McpToggle"
+                              Header="启用本机 MCP 服务（不监听 TCP/HTTP 端口）"
+                              Toggled="McpToggle_Toggled"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="新建 MCP profile" Click="CreateMcpProfile_Click"/>
+                </StackPanel>
+                <StackPanel x:Name="McpProfilesPanel" Spacing="8"/>
+            </StackPanel>
+
             <TextBlock Text="备份与数据" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
             <TextBlock Text="导出备份、从备份恢复、迁移数据目录、导入 .eml / mbox。操作失败会显示原因；移动数据目录后需要重启应用。"
                        Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"

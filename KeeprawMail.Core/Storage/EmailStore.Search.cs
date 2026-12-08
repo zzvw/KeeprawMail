@@ -24,7 +24,7 @@ public sealed partial class EmailStore
     /// 只有已进入 EmailSearchDocuments 的邮件能被搜到；后台重建时 <see cref="MailSearchPage.IsIndexBuilding"/> 为 true，界面必须提示结果可能不全。
     /// </summary>
     /// <exception cref="MailSearchException">SQLite 拒绝查询时（消息可直接显示，不含原始错误）。</exception>
-    public async Task<MailSearchPage> SearchAsync(MailSearchQuery query, int limit = DefaultSearchPageSize, int offset = 0, CancellationToken ct = default, MailListScope? scope = null)
+    public async Task<MailSearchPage> SearchAsync(MailSearchQuery query, int limit = DefaultSearchPageSize, int offset = 0, CancellationToken ct = default, MailListScope? scope = null, IReadOnlyList<string>? accountIds = null, string? mailbox = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ct.ThrowIfCancellationRequested();
@@ -41,6 +41,21 @@ public sealed partial class EmailStore
         {
             var scopeCondition = scope.BuildCondition(count, select, "e", "$S");
             where = where.Length == 0 ? scopeCondition : scopeCondition + " AND (" + where + ")";
+        }
+        if (accountIds != null)
+        {
+            var accountCondition = accountIds.Count == 0
+                ? "1 = 0"
+                : BuildAccountIdsCondition(accountIds, count, select, "e", "$A");
+            where = where.Length == 0 ? accountCondition : accountCondition + " AND (" + where + ")";
+        }
+        if (mailbox != null)
+        {
+            var name = "$MMailbox";
+            count.Parameters.AddWithValue(name, mailbox);
+            select.Parameters.AddWithValue(name, mailbox);
+            var mailboxCondition = $"(e.Mailbox = {name} OR (e.Mailbox = 'INBOX' COLLATE NOCASE AND {name} = 'INBOX' COLLATE NOCASE))";
+            where = where.Length == 0 ? mailboxCondition : mailboxCondition + " AND (" + where + ")";
         }
         const string from = "Emails e JOIN EmailSearchDocuments d ON d.EmailId = e.Id";
         const string columns = "e.Id, e.Subject, e.SenderName, e.SenderAddress, e.Date, e.Snippet, e.BodyLocalPath, e.IsRead, e.Mailbox, e.AccountId, e.IsStarred, e.ImapUid, e.PreviewState, e.BodySize, e.BodyState, e.BodyError, e.Recipients, e.Cc, e.IsLocal, e.HasAttachment, e.MessageId, e.InReplyTo, e.ReferencesText, e.LocalParseVersion";
@@ -110,16 +125,42 @@ public sealed partial class EmailStore
         return items.Select(item =>
         {
             docs.TryGetValue(item.Id, out var doc);
-            var context = SearchContextBuilder.Build(
-                query,
-                item.Subject,
-                item.SenderName + " " + item.SenderAddress,
-                doc.Recipients ?? item.Recipients,
-                doc.Cc ?? item.Cc,
-                doc.Body ?? "",
-                doc.Attachments ?? "");
-            return item with { SearchContext = context.Text, SearchHighlights = context.Highlights };
+            var subject = item.Subject ?? "";
+            var sender = item.SenderName + " " + item.SenderAddress;
+            var recipients = doc.Recipients ?? item.Recipients ?? "";
+            var cc = doc.Cc ?? item.Cc ?? "";
+            var body = doc.Body ?? "";
+            var attachments = doc.Attachments ?? "";
+            var context = SearchContextBuilder.Build(query, subject, sender, recipients, cc, body, attachments);
+            return item with
+            {
+                SearchContext = context.Text,
+                SearchHighlights = context.Highlights,
+                SearchHitFields = HitFields(query, subject, sender, recipients, cc, body, attachments),
+            };
         }).ToList();
+    }
+
+    private static IReadOnlyList<string> HitFields(MailSearchQuery query, string subject, string sender, string recipients, string cc, string body, string attachmentNames)
+    {
+        var fields = new (MailSearchField Field, string Name, string Text)[]
+        {
+            (MailSearchField.Subject, "subject", subject),
+            (MailSearchField.From, "from", sender),
+            (MailSearchField.To, "to", recipients),
+            (MailSearchField.Cc, "cc", cc),
+            (MailSearchField.All, "body", body),
+            (MailSearchField.Filename, "filename", attachmentNames),
+        };
+        var hits = new List<string>();
+        foreach (var term in query.Terms)
+        foreach (var (field, name, text) in fields)
+        {
+            if (term.Field != MailSearchField.All && term.Field != field) continue;
+            if (SearchContextBuilder.FindMatch(text, term.Text, out _) < 0) continue;
+            if (!hits.Contains(name)) hits.Add(name);
+        }
+        return hits;
     }
 
     /// <summary>生成 WHERE 子句并在两个命令上绑定相同参数。SQL 中只出现固定文本、白名单列名与参数名。</summary>
