@@ -63,6 +63,8 @@ public sealed record StoredEmail
     public string SearchContext { get; init; } = "";
     /// <summary>搜索上下文中的命中范围（UTF-16 字符偏移；不写入数据库）。</summary>
     public IReadOnlyList<KeeprawMail.Core.Search.SearchHighlight> SearchHighlights { get; init; } = Array.Empty<KeeprawMail.Core.Search.SearchHighlight>();
+    /// <summary>本次搜索命中的字段名（subject/from/to/cc/body/filename；不写入数据库）。</summary>
+    public IReadOnlyList<string> SearchHitFields { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>原始 .eml 下载状态（Emails.BodyState，INTEGER）。</summary>
@@ -137,9 +139,10 @@ public static class MailStoreSchema
     ///  * 9：新增 Mailboxes 文件夹目录表，保存服务器可选中文件夹与 SPECIAL-USE 角色；从已有 Emails 的文件夹名回填。
     ///  * 10：Accounts 增加 DisplayName / Signature；新增持久化发件箱 OutgoingMessages 与写信草稿映射 ComposeDrafts。
     ///  * 11：Emails 增加 HasAttachment / MessageId / InReplyTo / ReferencesText / LocalParseVersion，用于附件标记与会话归并；只新增列，不回填或删除邮件。
+    ///  * 12：新增外部主体 / 权限授权 / 网络授权表（插件与 MCP 共用）。只新增表，默认没有任何主体和授权。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -259,6 +262,39 @@ public static class MailStoreSchema
             CreatedAt TEXT NOT NULL
         );";
 
+    /// <summary>插件 / MCP 外部主体。Enabled 默认 0；主体不存在或停用时所有能力都必须拒绝。</summary>
+    public const string ExternalPrincipalsTableSql = @"
+        CREATE TABLE IF NOT EXISTS ExternalPrincipals (
+            Type TEXT NOT NULL,
+            Id TEXT NOT NULL,
+            DisplayName TEXT NOT NULL,
+            Enabled INTEGER NOT NULL DEFAULT 0,
+            CreatedAt TEXT NOT NULL,
+            PRIMARY KEY(Type, Id)
+        );";
+
+    /// <summary>外部主体授权。AccountId 为 NULL 表示所有账号（包括以后添加）；否则只代表一个明确账号。</summary>
+    public const string ExternalPermissionGrantsTableSql = @"
+        CREATE TABLE IF NOT EXISTS ExternalPermissionGrants (
+            PrincipalType TEXT NOT NULL,
+            PrincipalId TEXT NOT NULL,
+            Capability TEXT NOT NULL,
+            AccountId TEXT,
+            CreatedAt TEXT NOT NULL,
+            FOREIGN KEY(PrincipalType, PrincipalId) REFERENCES ExternalPrincipals(Type, Id)
+        );";
+
+    /// <summary>network.fetch 的精确 URL 授权。第一版 MCP 不使用；插件宿主与 MCP 共用同一套表。</summary>
+    public const string ExternalNetworkGrantsTableSql = @"
+        CREATE TABLE IF NOT EXISTS ExternalNetworkGrants (
+            PrincipalType TEXT NOT NULL,
+            PrincipalId TEXT NOT NULL,
+            NormalizedUrl TEXT NOT NULL,
+            CreatedAt TEXT NOT NULL,
+            PRIMARY KEY(PrincipalType, PrincipalId, NormalizedUrl),
+            FOREIGN KEY(PrincipalType, PrincipalId) REFERENCES ExternalPrincipals(Type, Id)
+        );";
+
     /// <summary>
     /// 每账号、每文件夹的同步状态。UIDVALIDITY 与 UID 都是 32 位无符号整数，存 INTEGER（64 位有符号）不会丢精度；
     /// MODSEQ 是 63 位无符号整数（RFC 7162），以十进制 TEXT 保存，读写都按 ulong 解析，彻底避免精度问题。
@@ -370,7 +406,7 @@ public static class MailStoreSchema
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql })
+        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql, ExternalPrincipalsTableSql, ExternalPermissionGrantsTableSql, ExternalNetworkGrantsTableSql })
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = sql;

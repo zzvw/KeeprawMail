@@ -45,6 +45,7 @@ namespace KeeprawMail.Services
         private const string NotificationsEnabledKey = "NotificationsEnabled";
         private const string CloseToTrayKey = "CloseToTray";
         private const string AutoReceivePollMinutesKey = "AutoReceivePollMinutes";
+        private const string McpEnabledKey = "McpEnabled";
 
         /// <summary>
         /// 主题变更事件
@@ -196,6 +197,16 @@ namespace KeeprawMail.Services
             if (minutes < 1 || minutes > 120) throw new ArgumentOutOfRangeException(nameof(minutes), "轮询间隔必须在 1-120 分钟之间。");
             await _dbContext.SaveSettingAsync(AutoReceivePollMinutesKey, minutes.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
+
+
+        /// <summary>MCP 本机服务总开关。默认关闭；关闭时没有命名管道监听。</summary>
+        public async Task<bool> GetMcpEnabledAsync()
+        {
+            return string.Equals(await _dbContext.GetSettingAsync(McpEnabledKey), "1", System.StringComparison.Ordinal);
+        }
+
+        public async Task SaveMcpEnabledAsync(bool enabled) =>
+            await _dbContext.SaveSettingAsync(McpEnabledKey, enabled ? "1" : "0");
 
         /// <summary>
         /// 保存全局代理配置

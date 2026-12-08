@@ -271,6 +271,14 @@ public sealed class AccountRepository
                 using (var del = c.CreateCommand())
                 {
                     del.Transaction = tx;
+                    del.CommandText = "DELETE FROM ExternalPermissionGrants WHERE AccountId = $Id";
+                    del.Parameters.AddWithValue("$Id", accountId);
+                    await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                using (var del = c.CreateCommand())
+                {
+                    del.Transaction = tx;
                     del.CommandText = "DELETE FROM Accounts WHERE Id = $Id";
                     del.Parameters.AddWithValue("$Id", accountId);
                     await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

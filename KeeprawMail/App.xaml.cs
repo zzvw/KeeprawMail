@@ -59,6 +59,8 @@ namespace KeeprawMail
                 System.Diagnostics.Debug.WriteLine("==> 开始初始化 SettingsService...");
                 SettingsService = new Services.SettingsService(dbContext);
                 InitialCloseToTray = await SettingsService.GetCloseToTrayAsync();
+                Services.McpHostService.Initialize(dbContext, SettingsService);
+                await Services.McpHostService.ReloadAsync();
                 System.Diagnostics.Debug.WriteLine("==> SettingsService 初始化完成");
 
                 // 3. 初始化 ViewModel
