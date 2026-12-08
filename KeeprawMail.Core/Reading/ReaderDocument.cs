@@ -17,7 +17,13 @@ public sealed record BodyLoadResult(bool Success, string Content, string? Error)
 }
 
 /// <summary>阅读页内部链接代表的命令。</summary>
-public enum ReaderAction { None, ShowImages, ShowImagesAlways, OpenAttachment, SaveAttachment }
+public enum ReaderAction { None, ShowImages, ShowImagesAlways, OpenAttachment, SaveAttachment, ShowOriginalColors, ShowDarkColors }
+
+/// <summary>
+/// 阅读页配色。Light：浅色。Dark：页面和邮件正文都是深底浅字（HTML 正文整体反色，图片再反回来保持原色）。
+/// DarkOriginal：页面是深色，邮件正文按发件人写的样子显示在一张白底卡片上。
+/// </summary>
+public enum ReaderAppearance { Light, Dark, DarkOriginal }
 
 /// <summary>
 /// 邮件阅读页面的生成（与 WebView2 无关，可在 CI 中测试）：
@@ -85,7 +91,7 @@ public static partial class ReaderDocument
     /// 本次页面的随机口令（见 <see cref="NewActionToken"/>）。阅读页自己的“显示图片”“打开附件”链接都带着它；
     /// 邮件正文猜不到这个口令，因此正文里伪造的同名链接不会被当成程序内部命令。为空时不生成这些链接。
     /// </param>
-    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false, string? actionToken = null)
+    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false, string? actionToken = null, ReaderAppearance appearance = ReaderAppearance.Light)
     {
         var hasToken = !string.IsNullOrEmpty(actionToken);
         var htmlBody = isHtml ?? LooksLikeHtml(body);
@@ -97,19 +103,32 @@ public static partial class ReaderDocument
             ? $"<a href='{ShowImagesPrefix}{actionToken}'>显示图片</a> <a href='{ShowImagesAlwaysPrefix}{actionToken}'>总是显示此发件人的图片</a>"
             : string.Empty;
         var remoteNote = remoteBlocked
-            ? $"    <div class='remote-images'><b>已阻止远程图片。</b> 发件人不能靠这封邮件的图片知道你打开了它。{remoteLinks}</div>\n"
+            ? $"    <div class='note'><b>已阻止远程图片。</b> 发件人不能靠这封邮件的图片知道你打开了它。{remoteLinks}</div>\n"
             : string.Empty;
 
+        // 纯文本正文没有自带颜色，直接用页面的颜色；只有 HTML 正文需要反色或白底卡片
+        var contentClass = !htmlBody || appearance == ReaderAppearance.Light ? "email-content"
+            : appearance == ReaderAppearance.Dark ? "email-content inverted"
+            : "email-content original";
+        var colorToggle = !htmlBody || !hasToken || appearance == ReaderAppearance.Light ? string.Empty
+            : appearance == ReaderAppearance.Dark
+                ? $"    <div class='color-toggle'><a href='{OriginalColorsPrefix}{actionToken}'>按原样显示</a></div>\n"
+                : $"    <div class='color-toggle'><a href='{DarkColorsPrefix}{actionToken}'>改回深色显示</a></div>\n";
+
+        var avatarColor = Layout.SenderAvatar.Colors[Layout.SenderAvatar.ColorIndex(senderName, senderAddress)];
         return Page($@"
-    <h2>{Encode(subject)}</h2>
+    <h1>{Encode(subject)}</h1>
     <div class='header'>
-        <p><b>From:</b> {Encode(senderName)} &lt;{Encode(senderAddress)}&gt;</p>
-        <p><b>Date:</b> {Encode(dateText)}</p>
+        <div class='avatar' style='background:{avatarColor}'>{Encode(Layout.SenderAvatar.Initial(senderName, senderAddress))}</div>
+        <div class='who'>
+            <div class='from'><b>{Encode(senderName)}</b> <span>&lt;{Encode(senderAddress)}&gt;</span></div>
+            <div class='date'>{Encode(dateText)}</div>
+        </div>
     </div>
-{remoteNote}    <div class='email-content'>
+{remoteNote}{colorToggle}    <div class='{contentClass}'>
 {content}
     </div>
-{AttachmentList(attachments, hasToken ? actionToken : null)}", allowRemoteImages ? ContentSecurityPolicyWithRemoteImages : ContentSecurityPolicy);
+{AttachmentList(attachments, hasToken ? actionToken : null)}", allowRemoteImages ? ContentSecurityPolicyWithRemoteImages : ContentSecurityPolicy, appearance != ReaderAppearance.Light);
     }
 
 
@@ -117,6 +136,8 @@ public static partial class ReaderDocument
     private const string ShowImagesAlwaysPrefix = "keepraw-show-images-always:";
     private const string AttachmentOpenPrefix = "keepraw-attachment-open:";
     private const string AttachmentSavePrefix = "keepraw-attachment-save:";
+    private const string OriginalColorsPrefix = "keepraw-colors-original:";
+    private const string DarkColorsPrefix = "keepraw-colors-dark:";
 
     /// <summary>每次生成阅读页面时取一个新的随机口令。</summary>
     public static string NewActionToken() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
@@ -131,6 +152,8 @@ public static partial class ReaderDocument
         if (string.IsNullOrEmpty(uri) || string.IsNullOrEmpty(actionToken)) return ReaderAction.None;
         if (uri == ShowImagesPrefix + actionToken) return ReaderAction.ShowImages;
         if (uri == ShowImagesAlwaysPrefix + actionToken) return ReaderAction.ShowImagesAlways;
+        if (uri == OriginalColorsPrefix + actionToken) return ReaderAction.ShowOriginalColors;
+        if (uri == DarkColorsPrefix + actionToken) return ReaderAction.ShowDarkColors;
         if (TryParseAttachment(uri, AttachmentOpenPrefix + actionToken + "-", out attachmentIndex)) return ReaderAction.OpenAttachment;
         if (TryParseAttachment(uri, AttachmentSavePrefix + actionToken + "-", out attachmentIndex)) return ReaderAction.SaveAttachment;
         return ReaderAction.None;
@@ -150,26 +173,40 @@ public static partial class ReaderDocument
         if (attachments == null || attachments.Count == 0) return string.Empty;
         var items = string.Join("", attachments.Select(a =>
         {
-            var size = a.EncodedSize > 0 ? $" ({Math.Max(1, a.EncodedSize / 1024)} KB)" : "";
+            var size = a.EncodedSize > 0 ? $"<span class='size'>{Math.Max(1, a.EncodedSize / 1024)} KB</span>" : "";
             var links = actionToken == null
                 ? string.Empty
-                : $" <a href='{AttachmentOpenPrefix}{actionToken}-{a.Index}'>打开</a> <a href='{AttachmentSavePrefix}{actionToken}-{a.Index}'>另存为</a>";
-            return $"<li>{Encode(a.FileName)}{Encode(size)}{links}</li>";
+                : $"<a href='{AttachmentOpenPrefix}{actionToken}-{a.Index}'>打开</a><a href='{AttachmentSavePrefix}{actionToken}-{a.Index}'>另存为</a>";
+            return $"<div class='attachment'><span class='name'>{Encode(a.FileName)}</span>{size}{links}</div>";
         }));
-        return $"    <div class='attachments'><p><b>Attachments</b></p><ul>{items}</ul></div>";
+        return $"    <div class='attachments'><div class='title'>附件（{attachments.Count}）</div>{items}</div>";
     }
 
     /// <summary>生成错误 / 可重试页面（正文缺失、读取失败、加载失败）。</summary>
-    public static string BuildError(string? subject, string title, string detail) =>
+    public static string BuildError(string? subject, string title, string detail, bool dark = false) =>
         Page($@"
-    <h2>{Encode(subject)}</h2>
+    <h1>{Encode(subject)}</h1>
     <div class='error'>
         <p><b>{Encode(title)}</b></p>
         <p>{Encode(detail)}</p>
         <p class='hint'>点击“重试”会重新从服务器下载正文。</p>
-    </div>");
+    </div>", ContentSecurityPolicy, dark);
 
-    private static string Page(string inner, string contentSecurityPolicy = ContentSecurityPolicy) => $@"<!DOCTYPE html>
+    private const string LightColors =
+        "--bg:#ffffff; --fg:#1b1b1b; --muted:#5f5f5f; --line:#e5e5e5; --card:#f5f5f5; --link:#005fb8; " +
+        "--note-bg:#fff4ce; --note-line:#f0d98c; --note-fg:#3d3000; --err-bg:#fde7e9; --err-line:#f1bbbc; --err-fg:#8e1a1f;";
+
+    private const string DarkColors =
+        "color-scheme:dark; --bg:#202020; --fg:#ffffff; --muted:#c5c5c5; --line:#3a3a3a; --card:#2d2d2d; --link:#60cdff; " +
+        "--note-bg:#433519; --note-line:#5c4a1f; --note-fg:#ffe9a8; --err-bg:#442726; --err-line:#6b3433; --err-fg:#ffb3b0;";
+
+    /// <summary>
+    /// 深色下的 HTML 正文：先给正文一块浅色底（反色后正好等于页面底色 #202020），再整体反色并把色相转回来，
+    /// 于是白底黑字变成深底浅字、彩色大致保持原来的色相；图片和视频再反一次，保持原色。全部是 CSS，阅读页不需要脚本。
+    /// </summary>
+    private const string InvertFilter = "invert(1) hue-rotate(180deg)";
+
+    private static string Page(string inner, string contentSecurityPolicy = ContentSecurityPolicy, bool dark = false) => $@"<!DOCTYPE html>
 <html>
 <head>
     <meta http-equiv='Content-Security-Policy' content=""{contentSecurityPolicy}"" />
@@ -177,18 +214,34 @@ public static partial class ReaderDocument
     <meta name='viewport' content='width=device-width, initial-scale=1.0' />
     <meta name='referrer' content='no-referrer' />
     <style>
-        body {{ font-family: 'Segoe UI', sans-serif; padding: 20px; color: #333; overflow-wrap: break-word; }}
-        h2 {{ margin-bottom: 5px; }}
-        .header {{ color: #666; font-size: 14px; margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px; }}
-        img {{ max-width: 100%; height: auto; }}
-        table {{ max-width: 100%; }}
-        pre.plain {{ white-space: pre-wrap; font-family: inherit; }}
-        .error {{ border: 1px solid #e0b4b4; background: #fff6f6; color: #9f3a38; padding: 12px 16px; border-radius: 4px; }}
-        .error .hint {{ color: #666; font-size: 13px; }}
-        .attachments {{ border-top: 1px solid #eee; margin-top: 20px; padding-top: 10px; color: #666; font-size: 14px; }}
-        .attachments a {{ margin-left: 8px; }}
-        .remote-images {{ border: 1px solid #e5c46b; background: #fff8df; color: #5f4b00; padding: 10px 12px; margin-bottom: 16px; border-radius: 4px; }}
-        .remote-images a {{ margin-left: 10px; }}
+        :root {{ {(dark ? DarkColors : LightColors)} }}
+        body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif; margin: 0; padding: 20px 28px 28px; background: var(--bg); color: var(--fg); overflow-wrap: break-word; }}
+        h1 {{ font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0 0 14px; }}
+        .header {{ display: flex; align-items: center; gap: 12px; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }}
+        .avatar {{ flex: none; width: 40px; height: 40px; border-radius: 50%; color: #fff; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center; }}
+        .who {{ min-width: 0; font-size: 14px; }}
+        .from span, .date {{ color: var(--muted); }}
+        .date {{ font-size: 12px; margin-top: 2px; }}
+        a {{ color: var(--link); }}
+        .email-content img {{ max-width: 100%; height: auto; }}
+        .email-content table {{ max-width: 100%; }}
+        .email-content.inverted {{ background: #dfdfdf; color: #1b1b1b; filter: {InvertFilter}; }}
+        .email-content.inverted img, .email-content.inverted video, .email-content.inverted picture {{ filter: {InvertFilter}; }}
+        .email-content.inverted picture img {{ filter: none; }}
+        .email-content.original {{ background: #ffffff; color: #1b1b1b; color-scheme: light; padding: 16px; border-radius: 8px; }}
+        .email-content.inverted a, .email-content.original a {{ color: #005fb8; }}
+        pre.plain {{ white-space: pre-wrap; font-family: inherit; margin: 0; }}
+        .color-toggle {{ text-align: right; font-size: 12px; margin: -6px 0 10px; }}
+        .note {{ border: 1px solid var(--note-line); background: var(--note-bg); color: var(--note-fg); padding: 10px 12px; margin-bottom: 16px; border-radius: 6px; font-size: 13px; }}
+        .note a {{ margin-left: 10px; }}
+        .error {{ border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err-fg); padding: 12px 16px; border-radius: 6px; }}
+        .error .hint {{ color: var(--muted); font-size: 13px; }}
+        .attachments {{ border-top: 1px solid var(--line); margin-top: 24px; padding-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }}
+        .attachments .title {{ flex-basis: 100%; color: var(--muted); }}
+        .attachment {{ display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }}
+        .attachment .name {{ font-weight: 600; overflow: hidden; text-overflow: ellipsis; }}
+        .attachment .size {{ color: var(--muted); white-space: nowrap; }}
+        .attachment a {{ white-space: nowrap; text-decoration: none; }}
     </style>
 </head>
 <body>

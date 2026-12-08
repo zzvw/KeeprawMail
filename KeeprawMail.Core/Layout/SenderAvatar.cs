@@ -6,6 +6,12 @@ public static class SenderAvatar
     /// <summary>头像底色的种数；界面按 <see cref="ColorIndex"/> 的结果选色。</summary>
     public const int ColorCount = 8;
 
+    /// <summary>头像底色（#RRGGBB），共 <see cref="ColorCount"/> 种；白字在上面都看得清。</summary>
+    public static IReadOnlyList<string> Colors { get; } = new[]
+    {
+        "#0078D4", "#107C10", "#C239B3", "#CA5010", "#038387", "#8764B8", "#C50F1F", "#5C6B7A",
+    };
+
     /// <summary>名字里第一个字母、数字或汉字（字母转大写）；名字里没有就用地址的；都没有返回 "?"。</summary>
     public static string Initial(string? name, string? address)
     {
