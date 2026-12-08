@@ -152,6 +152,87 @@ public class OutboxTests
         Assert.Contains(received.BodyParts, p => p.ContentDisposition?.FileName == "附件.txt");
     }
 
+    [Fact]
+    public async Task ExitWhileHandingToSmtp_IsNotResentAutomatically_UserCanResend()
+    {
+        using var db = await new SyncTestDb().WithAccountsAsync("acc");
+        var server = new FakeImapServer();
+        server.Mailbox("Sent");
+        var store = new OutboxStore(db.Cs);
+        var service = new OutboxService(store, Path.Combine(db.Root, "data"));
+        var item = await service.EnqueueAsync("acc", SimpleMessage("中途退出"));
+
+        // 模拟：邮件已交给 SMTP 服务器，程序在记下“已发出”之前退出。
+        var crashing = new CrashingSender(store, item.Id);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Process(service, server, crashing));
+        Assert.Equal(OutboxState.SmtpInFlight, crashing.StateSeenWhileSending);
+
+        Assert.Equal(1, await service.RecoverInterruptedAsync());
+        var recovered = Assert.Single(await service.ListAsync("acc"));
+        Assert.Equal(OutboxState.Unconfirmed, recovered.State);
+        Assert.Equal(OutboxService.UnconfirmedMessage, recovered.Error);
+        Assert.Equal("发件箱：1 封未完成，1 封需要你确认是否已发出", OutboxService.DescribeStatus(await service.ListAsync("acc")));
+
+        // 重启后自动处理不会重发。
+        var sender = new FlakySender(0);
+        var result = await Process(service, server, sender);
+        Assert.Equal(0, sender.SentCount);
+        Assert.Equal(new OutboxProcessResult(0, 0, 1), result);
+
+        // 用户选择重新发送后才发。
+        await service.RetryAsync(item.Id);
+        result = await Process(service, server, sender);
+        Assert.Equal(1, sender.SentCount);
+        Assert.Equal(new OutboxProcessResult(1, 0, 0), result);
+        Assert.Single(server.Mailbox("Sent").Messages);
+    }
+
+    [Fact]
+    public async Task UnconfirmedMessage_ConfirmedAsSent_OnlySavesSentCopy()
+    {
+        using var db = await new SyncTestDb().WithAccountsAsync("acc");
+        var server = new FakeImapServer();
+        server.Mailbox("Sent");
+        var store = new OutboxStore(db.Cs);
+        var service = new OutboxService(store, Path.Combine(db.Root, "data"));
+        var item = await service.EnqueueAsync("acc", SimpleMessage("已发出"));
+        await store.MarkSmtpInFlightAsync(item.Id);
+        await service.RecoverInterruptedAsync();
+
+        await service.ConfirmSentAsync(item.Id);
+        var sender = new FlakySender(0);
+        var result = await Process(service, server, sender);
+
+        Assert.Equal(0, sender.SentCount);
+        Assert.Equal(new OutboxProcessResult(1, 0, 0), result);
+        Assert.Single(server.Mailbox("Sent").Messages);
+        Assert.False(File.Exists(item.MimePath));
+    }
+
+    [Fact]
+    public async Task ExitBeforeHandingToSmtp_GoesBackToPending()
+    {
+        using var db = await new SyncTestDb().WithAccountsAsync("acc");
+        var store = new OutboxStore(db.Cs);
+        var service = new OutboxService(store, Path.Combine(db.Root, "data"));
+        var item = await service.EnqueueAsync("acc", SimpleMessage("还没开始发"));
+        await store.MarkSendingAsync(item.Id);
+
+        Assert.Equal(1, await service.RecoverInterruptedAsync());
+        Assert.Equal(OutboxState.Pending, Assert.Single(await service.ListAsync("acc")).State);
+        Assert.Equal("发件箱：1 封待发送", OutboxService.DescribeStatus(await service.ListAsync("acc")));
+    }
+
+    private sealed class CrashingSender(OutboxStore store, string id) : IMimeMailSender
+    {
+        public OutboxState StateSeenWhileSending { get; private set; }
+        public async Task SendAsync(MimeMessage message, CancellationToken ct)
+        {
+            StateSeenWhileSending = (await store.GetAsync(id, ct))!.State;
+            throw new OperationCanceledException("simulated process exit");
+        }
+    }
+
     private static MimeMessage SimpleMessage(string subject)
     {
         var m = new MimeMessage();
