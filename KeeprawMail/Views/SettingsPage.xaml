@@ -9,6 +9,7 @@
     mc:Ignorable="d">
 
     <Grid Padding="24" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="24">
             <TextBlock Text="Settings" FontSize="28" FontWeight="SemiBold"/>
             
@@ -62,6 +63,15 @@
                 </StackPanel>
                 <StackPanel x:Name="McpProfilesPanel" Spacing="8"/>
             </StackPanel>
+
+            <TextBlock Text="插件" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0"/>
+            <TextBlock Text="插件是独立 exe 进程，不是操作系统沙箱；恶意插件在协议外仍可能做普通桌面软件能做的事。只安装你信任的插件。主程序不内置 AI；不安装或不启用插件时不会启动插件进程，也不会发 AI 请求。"
+                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                       TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="从文件夹安装插件" Click="InstallPlugin_Click"/>
+            </StackPanel>
+            <StackPanel x:Name="PluginsPanel" Spacing="8"/>
 
             <TextBlock Text="备份与数据" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
             <TextBlock Text="导出备份、从备份恢复、迁移数据目录、导入 .eml / mbox。操作失败会显示原因；移动数据目录后需要重启应用。"
@@ -178,5 +188,6 @@
             <TextBlock Text="About" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
             <TextBlock Text="Keepraw Mail v0.1.0" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
         </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Page>

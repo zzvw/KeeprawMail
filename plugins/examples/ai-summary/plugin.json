@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.keepraw.ai-summary",
+  "name": "AI 邮件摘要",
+  "version": "0.1.0",
+  "description": "用你自己配置的 AI 接口总结当前邮件；主程序不内置 AI",
+  "entrypoint": "ai-summary.exe",
+  "args": ["--stdio"],
+  "minHostApiVersion": 1,
+  "permissions": [
+    {
+      "capability": "mail.body.read",
+      "reason": "需要读取你点击总结的当前邮件正文"
+    },
+    {
+      "capability": "network.fetch",
+      "reason": "需要把正文发送到你自己填写的 AI 接口"
+    }
+  ],
+  "settings": [
+    { "key": "endpoint", "title": "AI 接口地址（完整 chat completions URL）", "type": "url", "required": true },
+    { "key": "apiKey", "title": "API Key", "type": "secret", "required": true },
+    { "key": "model", "title": "模型名", "type": "string", "required": true }
+  ],
+  "ui": {
+    "readingButtons": [
+      { "id": "summarize", "title": "总结此邮件", "panel": "summary" }
+    ],
+    "composeButtons": [],
+    "contextMenus": [],
+    "panels": [
+      { "id": "summary", "title": "AI 摘要" }
+    ]
+  }
+}

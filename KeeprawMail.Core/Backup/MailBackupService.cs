@@ -29,16 +29,20 @@ public sealed partial class MailBackupService
     public const string SettingsEntryName = "settings.json";
     public const string CredentialsEntryName = "credentials.bin";
     public const string EmailsPrefix = "Emails/";
+    public const string PluginsPrefix = "Plugins/";
 
     private readonly string _connectionString;
     private readonly RawMailStore _rawMail;
     private readonly AccountSecretsService? _secrets;
+    private readonly string _pluginsRoot;
 
-    public MailBackupService(string connectionString, RawMailStore rawMail, AccountSecretsService? secrets = null)
+    public MailBackupService(string connectionString, RawMailStore rawMail, AccountSecretsService? secrets = null, string? pluginsRoot = null)
     {
         _connectionString = connectionString;
         _rawMail = rawMail;
         _secrets = secrets;
+        var dataRoot = Directory.GetParent(rawMail.Root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName ?? rawMail.Root;
+        _pluginsRoot = pluginsRoot ?? Path.Combine(dataRoot, "Plugins");
     }
 
     public async Task<BackupExportResult> ExportAsync(string zipPath, string? credentialsPassword = null, CancellationToken ct = default)
@@ -61,6 +65,9 @@ public sealed partial class MailBackupService
             var accounts = await ReadAccountsAsync(snapshot, ct).ConfigureAwait(false);
             var settings = await ReadSettingsAsync(snapshot, ct).ConfigureAwait(false);
             var files = _rawMail.EnumerateMessages().ToList();
+            var pluginFiles = Directory.Exists(_pluginsRoot)
+                ? Directory.EnumerateFiles(_pluginsRoot, "*", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList()
+                : new List<string>();
 
             string? encryptedCredentials = null;
             if (includeCredentials)
@@ -79,6 +86,7 @@ public sealed partial class MailBackupService
                     ["createdAt"] = DateTimeOffset.UtcNow.ToString("o"),
                     ["accounts"] = accounts.Count,
                     ["emailFiles"] = files.Count,
+                    ["pluginFiles"] = pluginFiles.Count,
                     ["credentials"] = includeCredentials ? "password-aes-256-gcm" : "not-included",
                 };
                 await WriteTextEntryAsync(zip, ManifestEntryName, manifest.ToJsonString(), ct).ConfigureAwait(false);
@@ -94,6 +102,15 @@ public sealed partial class MailBackupService
                     var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
                     await using var output = entry.Open();
                     await using var input = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                }
+                foreach (var file in pluginFiles)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var entryName = PluginsPrefix + ToZipRelativePath(Path.GetRelativePath(_pluginsRoot, file));
+                    var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+                    await using var output = entry.Open();
+                    await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
                     await input.CopyToAsync(output, ct).ConfigureAwait(false);
                 }
             }
@@ -213,11 +230,48 @@ public sealed partial class MailBackupService
                 }
             }
 
+            var pluginFileCount = 0;
+            var usedPluginTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in zip.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!entry.FullName.StartsWith(PluginsPrefix, StringComparison.Ordinal) || entry.FullName.EndsWith("/", StringComparison.Ordinal))
+                    continue;
+                var relative = entry.FullName[PluginsPrefix.Length..];
+                if (relative.Length == 0) continue;
+                var target = SafePluginTargetPath(relative);
+                if (!usedPluginTargets.Add(target))
+                    throw new BackupRestoreException("备份中有重复的插件文件：" + relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var tmp = target + ".restore-" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    await using (var input = entry.Open())
+                    await using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                        await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                    if (File.Exists(target))
+                    {
+                        if (!await SameFileContentAsync(target, tmp, ct).ConfigureAwait(false))
+                            throw new BackupRestoreException("目标数据目录已有同位置但内容不同的插件文件，为避免覆盖现有插件已停止恢复：" + relative);
+                    }
+                    else
+                    {
+                        File.Move(tmp, target);
+                    }
+                    pluginFileCount++;
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+                }
+            }
+
             foreach (var account in accounts)
                 await UpsertAccountAsync(account, ct).ConfigureAwait(false);
             var settingsWritten = await UpsertSettingsAsync(settings, ct).ConfigureAwait(false);
 
             await UpsertEmailsAndSyncStatesAsync(tempDb, emails, writtenFiles, ct).ConfigureAwait(false);
+            await ImportPluginRowsAsync(tempDb, ct).ConfigureAwait(false);
 
             var credentialsRestored = 0;
             if (credentials is { Count: > 0 })
@@ -285,7 +339,25 @@ public sealed partial class MailBackupService
                 await AddIfPresentAsync(CredentialKeys.Password(account.Id));
             await AddIfPresentAsync(CredentialKeys.AccountProxyAuth(account.Id));
         }
+        foreach (var (installationId, key) in await ReadPluginSecretKeysAsync(ct).ConfigureAwait(false))
+            await AddIfPresentAsync(CredentialKeys.PluginSetting(installationId, key));
         return new JsonObject { ["version"] = 1, ["items"] = items }.ToJsonString();
+    }
+
+
+    private async Task<List<(string InstallationId, string Key)>> ReadPluginSecretKeysAsync(CancellationToken ct)
+    {
+        var result = new List<(string InstallationId, string Key)>();
+        using var c = new SqliteConnection(_connectionString);
+        await c.OpenAsync(ct).ConfigureAwait(false);
+        using var exists = c.CreateCommand();
+        exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PluginSettings'";
+        if (Convert.ToInt32(await exists.ExecuteScalarAsync(ct).ConfigureAwait(false)) == 0) return result;
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT InstallationId, Key FROM PluginSettings WHERE IsSecret=1 ORDER BY InstallationId, Key";
+        using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false)) result.Add((r.GetString(0), r.GetString(1)));
+        return result;
     }
 
     private static List<(string Key, string Value)> ParseCredentialsJson(string json)
@@ -319,6 +391,172 @@ public sealed partial class MailBackupService
         }
         return missing;
     }
+
+    /// <summary>
+    /// 恢复插件安装与授权元数据。ZIP 是可替换文件，恢复后主体强制停用、安装状态强制 needs_reconfirm；
+    /// 用户必须在设置页核对哈希和权限后重新确认 / 启用，绝不因为导入备份就直接运行 exe。
+    /// </summary>
+    private async Task ImportPluginRowsAsync(string tempDb, CancellationToken ct)
+    {
+        var installations = new List<BackupPluginInstallation>();
+        using (var source = OpenReadOnly(tempDb))
+        {
+            await source.OpenAsync(ct).ConfigureAwait(false);
+            if (!await TableExistsAsync(source, "PluginInstallations", ct).ConfigureAwait(false)) return;
+            using (var cmd = source.CreateCommand())
+            {
+                cmd.CommandText = "SELECT Id, ManifestId, Name, Version, PackageHash, Status, IFNULL(LastError,''), ManifestJson, CreatedAt, UpdatedAt FROM PluginInstallations";
+                using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    installations.Add(new BackupPluginInstallation(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9)));
+            }
+            foreach (var plugin in installations)
+            {
+                using (var cmd = source.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT Capability, AccountId, CreatedAt FROM ExternalPermissionGrants WHERE PrincipalType='plugin' AND PrincipalId=$Id";
+                    cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                    using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                        plugin.Grants.Add(new BackupPluginGrant(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2)));
+                }
+                using (var cmd = source.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT NormalizedUrl, CreatedAt FROM ExternalNetworkGrants WHERE PrincipalType='plugin' AND PrincipalId=$Id";
+                    cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                    using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                        plugin.NetworkGrants.Add(new BackupPluginNetworkGrant(r.GetString(0), r.GetString(1)));
+                }
+                if (await TableExistsAsync(source, "PluginSettings", ct).ConfigureAwait(false))
+                {
+                    using var cmd = source.CreateCommand();
+                    cmd.CommandText = "SELECT Key, Value, IsSecret, UpdatedAt FROM PluginSettings WHERE InstallationId=$Id";
+                    cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                    using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                        plugin.Settings.Add(new BackupPluginSetting(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3)));
+                }
+            }
+        }
+        if (installations.Count == 0) return;
+
+        using var target = new SqliteConnection(_connectionString);
+        await target.OpenAsync(ct).ConfigureAwait(false);
+        using var tx = target.BeginTransaction();
+        foreach (var plugin in installations)
+        {
+            var installPath = Path.Combine(_pluginsRoot, plugin.Id);
+            using (var cmd = target.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = @"INSERT INTO PluginInstallations
+                    (Id, ManifestId, Name, Version, PackageHash, InstallPath, Status, LastError, ManifestJson, CreatedAt, UpdatedAt)
+                    VALUES ($Id,$ManifestId,$Name,$Version,$PackageHash,$InstallPath,'needs_reconfirm','从备份恢复：请核对文件哈希和权限后重新确认。',$ManifestJson,$CreatedAt,$UpdatedAt)
+                    ON CONFLICT(Id) DO UPDATE SET ManifestId=excluded.ManifestId, Name=excluded.Name, Version=excluded.Version,
+                    PackageHash=excluded.PackageHash, InstallPath=excluded.InstallPath, Status='needs_reconfirm',
+                    LastError='从备份恢复：请核对文件哈希和权限后重新确认。', ManifestJson=excluded.ManifestJson, UpdatedAt=excluded.UpdatedAt";
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                cmd.Parameters.AddWithValue("$ManifestId", plugin.ManifestId);
+                cmd.Parameters.AddWithValue("$Name", plugin.Name);
+                cmd.Parameters.AddWithValue("$Version", plugin.Version);
+                cmd.Parameters.AddWithValue("$PackageHash", plugin.PackageHash);
+                cmd.Parameters.AddWithValue("$InstallPath", installPath);
+                cmd.Parameters.AddWithValue("$ManifestJson", plugin.ManifestJson);
+                cmd.Parameters.AddWithValue("$CreatedAt", plugin.CreatedAt);
+                cmd.Parameters.AddWithValue("$UpdatedAt", DateTimeOffset.UtcNow.ToString("o"));
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            using (var cmd = target.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = @"INSERT INTO ExternalPrincipals(Type,Id,DisplayName,Enabled,CreatedAt)
+                    VALUES('plugin',$Id,$Name,0,$CreatedAt)
+                    ON CONFLICT(Type,Id) DO UPDATE SET DisplayName=excluded.DisplayName, Enabled=0";
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                cmd.Parameters.AddWithValue("$Name", plugin.Name);
+                cmd.Parameters.AddWithValue("$CreatedAt", plugin.CreatedAt);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            foreach (var sql in new[]
+            {
+                "DELETE FROM ExternalPermissionGrants WHERE PrincipalType='plugin' AND PrincipalId=$Id",
+                "DELETE FROM ExternalNetworkGrants WHERE PrincipalType='plugin' AND PrincipalId=$Id",
+                "DELETE FROM PluginSettings WHERE InstallationId=$Id",
+            })
+            {
+                using var cmd = target.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            foreach (var grant in plugin.Grants)
+            {
+                using var cmd = target.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO ExternalPermissionGrants(PrincipalType,PrincipalId,Capability,AccountId,CreatedAt) VALUES('plugin',$Id,$Capability,$AccountId,$CreatedAt)";
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                cmd.Parameters.AddWithValue("$Capability", grant.Capability);
+                cmd.Parameters.AddWithValue("$AccountId", (object?)grant.AccountId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$CreatedAt", grant.CreatedAt);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            foreach (var grant in plugin.NetworkGrants)
+            {
+                using var cmd = target.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO ExternalNetworkGrants(PrincipalType,PrincipalId,NormalizedUrl,CreatedAt) VALUES('plugin',$Id,$Url,$CreatedAt)";
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                cmd.Parameters.AddWithValue("$Url", grant.NormalizedUrl);
+                cmd.Parameters.AddWithValue("$CreatedAt", grant.CreatedAt);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            foreach (var setting in plugin.Settings)
+            {
+                using var cmd = target.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO PluginSettings(InstallationId,Key,Value,IsSecret,UpdatedAt) VALUES($Id,$Key,$Value,$IsSecret,$UpdatedAt)";
+                cmd.Parameters.AddWithValue("$Id", plugin.Id);
+                cmd.Parameters.AddWithValue("$Key", setting.Key);
+                cmd.Parameters.AddWithValue("$Value", setting.IsSecret != 0 ? "" : setting.Value);
+                cmd.Parameters.AddWithValue("$IsSecret", setting.IsSecret);
+                cmd.Parameters.AddWithValue("$UpdatedAt", setting.UpdatedAt);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string name, CancellationToken ct)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$Name";
+        cmd.Parameters.AddWithValue("$Name", name);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0;
+    }
+
+    private sealed class BackupPluginInstallation(
+        string id, string manifestId, string name, string version, string packageHash, string status, string lastError, string manifestJson, string createdAt, string updatedAt)
+    {
+        public string Id { get; } = id;
+        public string ManifestId { get; } = manifestId;
+        public string Name { get; } = name;
+        public string Version { get; } = version;
+        public string PackageHash { get; } = packageHash;
+        public string Status { get; } = status;
+        public string LastError { get; } = lastError;
+        public string ManifestJson { get; } = manifestJson;
+        public string CreatedAt { get; } = createdAt;
+        public string UpdatedAt { get; } = updatedAt;
+        public List<BackupPluginGrant> Grants { get; } = new();
+        public List<BackupPluginNetworkGrant> NetworkGrants { get; } = new();
+        public List<BackupPluginSetting> Settings { get; } = new();
+    }
+
+    private sealed record BackupPluginGrant(string Capability, string? AccountId, string CreatedAt);
+    private sealed record BackupPluginNetworkGrant(string NormalizedUrl, string CreatedAt);
+    private sealed record BackupPluginSetting(string Key, string Value, int IsSecret, string UpdatedAt);
 
     private async Task UpsertAccountAsync(BackupAccount a, CancellationToken ct)
     {
@@ -384,6 +622,21 @@ public sealed partial class MailBackupService
             throw new BackupRestoreException("备份邮件路径无效。");
         var target = Path.GetFullPath(parts.Aggregate(_rawMail.Root, Path.Combine));
         if (!_rawMail.IsInside(target)) throw new BackupRestoreException("备份邮件路径指向数据目录之外。");
+        return target;
+    }
+
+
+    private string SafePluginTargetPath(string zipRelative)
+    {
+        if (zipRelative.Contains('\\', StringComparison.Ordinal) || zipRelative.StartsWith("/", StringComparison.Ordinal))
+            throw new BackupRestoreException("备份插件路径无效。");
+        var parts = zipRelative.Split('/');
+        if (parts.Any(p => p.Length == 0 || p == "." || p == ".."))
+            throw new BackupRestoreException("备份插件路径无效。");
+        var root = Path.GetFullPath(_pluginsRoot);
+        var target = Path.GetFullPath(parts.Aggregate(root, Path.Combine));
+        if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new BackupRestoreException("备份插件路径指向数据目录之外。");
         return target;
     }
 

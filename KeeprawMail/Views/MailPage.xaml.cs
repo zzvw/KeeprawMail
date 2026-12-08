@@ -39,6 +39,7 @@ namespace KeeprawMail.Views
         public MailPage()
         {
             this.InitializeComponent();
+            InitializePluginUi();
             EmailListView.Loaded += EmailListView_Loaded;
             
             // 手动同步邮件列表 (绕过 Native AOT ItemsSource 问题)
@@ -51,6 +52,7 @@ namespace KeeprawMail.Views
             ViewModel.MailEntriesRemoved += OnMailEntriesRemoved;
             this.Unloaded += (s, e) =>
             {
+                UninitializePluginUi();
                 ViewModel.SyncFinishedWithProblems -= OnSyncFinishedWithProblems;
                 ViewModel.MailOperationFailed -= OnMailOperationFailed;
                 ViewModel.MailEntriesRemoved -= OnMailEntriesRemoved;
@@ -410,6 +412,16 @@ namespace KeeprawMail.Views
         {
             CloseWebViews(host);
             host.Children.Clear();
+            host.RowDefinitions.Clear();
+            host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            host.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var contentHost = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+            };
+            Grid.SetRow(contentHost, 1);
+            host.Children.Add(contentHost);
 
             // 取消该标签页上一次尚未完成的加载（例如连续点击“重试”）
             if (_tabLoads.Remove(tabItem, out var previous))
@@ -421,7 +433,7 @@ namespace KeeprawMail.Views
             _tabLoads[tabItem] = cts;
 
             // 1. 确保完整 .eml 可用：本地已有时不联网；缺失时按邮件所属账号立即优先下载这一封（含附件）
-            host.Children.Add(BuildLoadingPanel());
+            contentHost.Children.Add(BuildLoadingPanel());
             Core.Sync.RawMessageResult ensure;
             try
             {
@@ -438,7 +450,7 @@ namespace KeeprawMail.Views
             }
             if (cts.IsCancellationRequested || !_tabLoads.TryGetValue(tabItem, out var current) || !ReferenceEquals(current, cts))
                 return;
-            host.Children.Clear();
+            contentHost.Children.Clear();
             if (!ensure.Success)
             {
                 // “重试”会再次调用本方法：缓存仍缺失，因此会真正重新下载正文
@@ -455,7 +467,8 @@ namespace KeeprawMail.Views
 
                 if (load.Success && !load.IsHtml)
                 {
-                    ShowPlainTextEmail(email, host, load);
+                    ShowPlainTextEmail(email, contentHost, load);
+                    await AddReadingPluginBarAsync(email, host);
                     return;
                 }
 
@@ -471,7 +484,7 @@ namespace KeeprawMail.Views
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     VerticalAlignment = VerticalAlignment.Stretch
                 };
-                host.Children.Add(webView);
+                contentHost.Children.Add(webView);
                 EmailTabView.UpdateLayout();
 
                 stage = "WebView2 初始化";
@@ -543,6 +556,7 @@ namespace KeeprawMail.Views
 
                 stage = "导航到阅读页面";
                 core.Navigate(pageUri.AbsoluteUri);
+                await AddReadingPluginBarAsync(email, host);
             }
             catch (Exception ex)
             {
@@ -707,6 +721,14 @@ namespace KeeprawMail.Views
                 if (child is WebView2 wv)
                 {
                     try { wv.Close(); } catch { }
+                }
+                else if (child is Grid nested)
+                {
+                    CloseWebViews(nested);
+                }
+                else if (child is Panel panel)
+                {
+                    foreach (var nestedPanelChild in panel.Children.OfType<Grid>()) CloseWebViews(nestedPanelChild);
                 }
             }
         }
@@ -965,9 +987,16 @@ namespace KeeprawMail.Views
             var tabContent = new Grid
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch
+                VerticalAlignment = VerticalAlignment.Stretch,
+                RowDefinitions =
+                {
+                    new RowDefinition { Height = GridLength.Auto },
+                    new RowDefinition { Height = new GridLength(1, GridUnitType.Star) },
+                }
             };
+            Grid.SetRow(webView, 1);
             tabContent.Children.Add(webView);
+            await AddComposePluginBarAsync(webView, tabContent);
             var tabItem = new TabViewItem
             {
                 Header = string.IsNullOrEmpty(subject) ? "新邮件" : TruncateString(subject, 30),

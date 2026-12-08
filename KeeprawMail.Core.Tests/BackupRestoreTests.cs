@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Text;
 using KeeprawMail.Core.Backup;
+using KeeprawMail.Core.ExternalAccess;
+using KeeprawMail.Core.Plugins;
 using KeeprawMail.Core.Security;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Core.Tests.Fakes;
@@ -103,6 +105,62 @@ public sealed class BackupRestoreTests
         var second = await new MailBackupService(target.Cs, target.RawStore, target.RepoSecrets()).ImportAsync(zip);
         Assert.Equal(2, second.Emails);
         Assert.Equal(2, (await target.Emails.GetForAccountAsync(AccountId)).Count);
+    }
+
+
+    [Fact]
+    public async Task Backup_RestoresPluginFilesAndSecrets_ButRequiresReconfirmAndKeepsPluginDisabled()
+    {
+        using var source = await new SyncTestDb().WithAccountsAsync(AccountId);
+        const string installationId = "plugin-backup-test";
+        var pluginRoot = Path.Combine(source.Root, "Plugins", installationId);
+        Directory.CreateDirectory(Path.Combine(pluginRoot, "package"));
+        Directory.CreateDirectory(Path.Combine(pluginRoot, "data"));
+        await File.WriteAllTextAsync(Path.Combine(pluginRoot, "package", "plugin.json"), @"{""schemaVersion"":1}");
+        await File.WriteAllTextAsync(Path.Combine(pluginRoot, "package", "ai-summary.exe"), "fake exe bytes");
+        await File.WriteAllTextAsync(Path.Combine(pluginRoot, "data", "cache.txt"), "plugin cache");
+        var manifestJson = @"{""schemaVersion"":1}";
+        var now = DateTimeOffset.UtcNow;
+        await new PluginStore(source.Cs).InsertAsync(new PluginInstallation(installationId, "dev.test", "测试插件", "1.0", "hash", pluginRoot, PluginInstallationStatuses.Ready, "", manifestJson, now, now));
+        var permissions = new ExternalPermissionStore(source.Cs);
+        await permissions.CreatePrincipalAsync(ExternalPrincipalTypes.Plugin, "测试插件", id: installationId);
+        await permissions.SetEnabledAsync(ExternalPrincipalTypes.Plugin, installationId, true);
+        await permissions.SetGrantAsync(ExternalPrincipalTypes.Plugin, installationId, ExternalCapabilities.MailBodyRead, AccountId, true);
+        await permissions.SetNetworkGrantAsync(ExternalPrincipalTypes.Plugin, installationId, "https://ai.example.test/v1/chat", true);
+        await new PluginStore(source.Cs).SetSettingAsync(installationId, "endpoint", "https://ai.example.test/v1/chat", false);
+        await new PluginStore(source.Cs).SetSettingAsync(installationId, "apiKey", "", true);
+        var sourceSecrets = source.RepoSecrets();
+        await sourceSecrets.Store.SetAsync(CredentialKeys.PluginSetting(installationId, "apiKey"), "sk-plugin-backup");
+
+        var zip = Path.Combine(source.Root, "plugin-backup.zip");
+        await new MailBackupService(source.Cs, source.RawStore, sourceSecrets).ExportAsync(zip, "backup password");
+
+        using var target = new SyncTestDb();
+        await target.Repo.EnsureSchemaAsync();
+        var targetSecrets = target.RepoSecrets();
+        var import = await new MailBackupService(target.Cs, target.RawStore, targetSecrets).ImportAsync(zip, "backup password");
+        Assert.Equal(2, import.CredentialsRestored); // 账号密码 + 插件 API Key；全局 / 账号代理没有时不写空项
+
+        var targetPluginRoot = Path.Combine(target.Root, "Plugins", installationId);
+        Assert.Equal("fake exe bytes", await File.ReadAllTextAsync(Path.Combine(targetPluginRoot, "package", "ai-summary.exe")));
+        Assert.Equal("plugin cache", await File.ReadAllTextAsync(Path.Combine(targetPluginRoot, "data", "cache.txt")));
+        var restoredPlugin = await new PluginStore(target.Cs).GetAsync(installationId);
+        Assert.NotNull(restoredPlugin);
+        Assert.Equal(PluginInstallationStatuses.NeedsReconfirm, restoredPlugin!.Status);
+        Assert.Equal(targetPluginRoot, restoredPlugin.InstallPath);
+        var targetPermissions = new ExternalPermissionStore(target.Cs);
+        var principal = await targetPermissions.GetPrincipalAsync(ExternalPrincipalTypes.Plugin, installationId);
+        Assert.NotNull(principal);
+        Assert.False(principal!.Enabled);
+        Assert.False(await targetPermissions.IsNetworkGrantedAsync(ExternalPrincipalTypes.Plugin, installationId, "https://ai.example.test/v1/chat")); // 主体停用时实时判定必须是 false
+        Assert.Equal(1, await target.ScalarAsync($"SELECT COUNT(*) FROM ExternalNetworkGrants WHERE PrincipalId='{installationId}' AND NormalizedUrl='https://ai.example.test/v1/chat'"));
+        Assert.Equal(1, await target.ScalarAsync($"SELECT COUNT(*) FROM ExternalPermissionGrants WHERE PrincipalId='{installationId}' AND Capability='{ExternalCapabilities.MailBodyRead}' AND AccountId='{AccountId}'"));
+        var targetSettings = await new PluginStore(target.Cs).GetSettingsAsync(installationId);
+        Assert.Equal("https://ai.example.test/v1/chat", targetSettings.Single(x => x.Key == "endpoint").Value);
+        var secretMarker = targetSettings.Single(x => x.Key == "apiKey");
+        Assert.True(secretMarker.IsSecret);
+        Assert.Equal("", secretMarker.Value);
+        Assert.Equal("sk-plugin-backup", await targetSecrets.Store.GetAsync(CredentialKeys.PluginSetting(installationId, "apiKey")));
     }
 
     [Fact]

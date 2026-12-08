@@ -12,7 +12,7 @@ namespace KeeprawMail.Core.Networking;
 /// </summary>
 public sealed class NetworkClientFactory : IDisposable
 {
-    private readonly ConcurrentDictionary<ProxyEndpoint, SocketsHttpHandler> _handlers = new();
+    private readonly ConcurrentDictionary<(ProxyEndpoint Endpoint, bool AllowRedirects), SocketsHttpHandler> _handlers = new();
     private readonly TimeSpan _httpTimeout;
 
     public NetworkClientFactory(TimeSpan? httpTimeout = null)
@@ -24,21 +24,24 @@ public sealed class NetworkClientFactory : IDisposable
     /// 创建走指定代理的 HttpClient（用于 OAuth Token Exchange / Refresh / UserInfo）。
     /// HttpClient 很轻，可随用随建；底层连接池按代理端点复用。
     /// </summary>
-    public HttpClient CreateHttpClient(ProxyEndpoint endpoint)
+    public HttpClient CreateHttpClient(ProxyEndpoint endpoint) => CreateHttpClient(endpoint, allowRedirects: true);
+
+    public HttpClient CreateHttpClient(ProxyEndpoint endpoint, bool allowRedirects)
     {
         endpoint.Validate();
-        var handler = _handlers.GetOrAdd(endpoint, CreateHandler);
+        var handler = _handlers.GetOrAdd((endpoint, allowRedirects), key => CreateHandler(key.Endpoint, key.AllowRedirects));
         return new HttpClient(handler, disposeHandler: false) { Timeout = _httpTimeout };
     }
 
     /// <summary>暴露给测试：构建 handler 但不缓存。</summary>
-    internal static SocketsHttpHandler CreateHandler(ProxyEndpoint endpoint)
+    internal static SocketsHttpHandler CreateHandler(ProxyEndpoint endpoint, bool allowRedirects = true)
     {
         var handler = new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(30),
             AutomaticDecompression = DecompressionMethods.All,
+            AllowAutoRedirect = allowRedirects,
         };
 
         handler.SslOptions.CertificateRevocationCheckMode = X509RevocationMode.Online;
