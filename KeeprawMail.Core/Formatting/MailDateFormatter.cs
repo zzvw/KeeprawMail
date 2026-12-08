@@ -72,6 +72,23 @@ public sealed class MailDateFormatter
             : local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// 列表里的日期分组标题，按本地日历日期：今天 / 昨天 / 过去 7 天 / 同一年的“M月” / 更早的“yyyy年”。
+    /// 日期未知时返回空字符串；本地日期晚于今天（发件方时钟偏差）归入“今天”。
+    /// </summary>
+    public string FormatGroup(DateTimeOffset value)
+    {
+        if (ToLocal(value) is not DateTimeOffset local) return string.Empty;
+        var today = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), Zone).Date;
+        var days = (today - local.Date).Days;
+        if (days <= 0) return "今天";
+        if (days == 1) return "昨天";
+        if (days < 7) return "过去 7 天";
+        return local.Year == today.Year
+            ? local.Month.ToString(CultureInfo.InvariantCulture) + "月"
+            : local.Year.ToString(CultureInfo.InvariantCulture) + "年";
+    }
+
     /// <summary>完整的本地时间（完整时间提示、阅读器头部、回复 / 转发引用）：yyyy-MM-dd HH:mm:ss。</summary>
     public string FormatFull(DateTimeOffset value) =>
         ToLocal(value) is DateTimeOffset local ? local.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : string.Empty;

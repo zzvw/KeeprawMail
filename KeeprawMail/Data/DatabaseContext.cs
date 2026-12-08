@@ -147,9 +147,10 @@ namespace KeeprawMail.Data
         /// 其它文件夹（Sent / Drafts / Trash / Junk / Archive）的邮件仍在本地保存，只是不在首页显示。
         /// </summary>
         public async Task<(System.Collections.Generic.List<Models.EmailMessage> Items, int TotalCount)> GetEmailPageAsync(
-            int limit, int offset, System.Threading.CancellationToken cancellationToken = default, Core.Storage.MailListScope? scope = null)
+            int limit, int offset, System.Threading.CancellationToken cancellationToken = default, Core.Storage.MailListScope? scope = null,
+            Core.Storage.MailListFilter filter = Core.Storage.MailListFilter.All)
         {
-            var page = await Emails.GetPageAsync(scope ?? Core.Storage.MailListScope.AllInboxes, limit, offset, cancellationToken);
+            var page = await Emails.GetPageAsync(scope ?? Core.Storage.MailListScope.AllInboxes, limit, offset, cancellationToken, filter);
             return (page.Items.Select(ToModel).ToList(), page.Total);
         }
 

@@ -513,7 +513,7 @@ public sealed partial class EmailStore
         GetPageAsync(MailListScope.AllInboxes, limit, offset, ct);
 
     /// <summary>按统一范围对象分页读取列表；同一个 WHERE 同时用于 COUNT 与 SELECT。</summary>
-    public async Task<(List<StoredEmail> Items, int Total)> GetPageAsync(MailListScope scope, int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default)
+    public async Task<(List<StoredEmail> Items, int Total)> GetPageAsync(MailListScope scope, int limit = DefaultPageSize, int offset = 0, CancellationToken ct = default, MailListFilter filter = MailListFilter.All)
     {
         scope ??= MailListScope.AllInboxes;
         using var c = new SqliteConnection(_connectionString);
@@ -521,12 +521,12 @@ public sealed partial class EmailStore
         int total;
         using (var count = c.CreateCommand())
         {
-            var filter = scope.BuildCondition(count, "Emails", "$L");
-            count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {filter}";
+            var where = scope.BuildCondition(count, "Emails", "$L") + FilterSql(filter);
+            count.CommandText = $"SELECT COUNT(*) FROM Emails WHERE {where}";
             total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
         }
         using var cmd = c.CreateCommand();
-        var selectFilter = scope.BuildCondition(cmd, "Emails", "$L");
+        var selectFilter = scope.BuildCondition(cmd, "Emails", "$L") + FilterSql(filter);
         cmd.CommandText = $@"
             SELECT {Columns} FROM Emails WHERE {selectFilter}
             ORDER BY {ListOrderSql}
@@ -535,6 +535,14 @@ public sealed partial class EmailStore
         cmd.Parameters.AddWithValue("$Offset", offset);
         return (await ReadAsync(cmd, ct).ConfigureAwait(false), total);
     }
+
+    private static string FilterSql(MailListFilter filter) => filter switch
+    {
+        MailListFilter.Unread => " AND Emails.IsRead = 0",
+        MailListFilter.Starred => " AND Emails.IsStarred = 1",
+        MailListFilter.HasAttachment => " AND Emails.HasAttachment = 1",
+        _ => string.Empty,
+    };
 
     public async Task<List<StoredEmail>> GetForAccountAsync(string accountId, CancellationToken ct = default)
     {

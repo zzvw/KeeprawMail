@@ -242,6 +242,18 @@ namespace KeeprawMail.Views
             return null;
         }
 
+        private async void ListFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+        {
+            var filter = (sender.SelectedItem?.Tag as string) switch
+            {
+                "Unread" => Core.Storage.MailListFilter.Unread,
+                "Starred" => Core.Storage.MailListFilter.Starred,
+                "HasAttachment" => Core.Storage.MailListFilter.HasAttachment,
+                _ => Core.Storage.MailListFilter.All,
+            };
+            await ViewModel.SetListFilterAsync(filter);
+        }
+
         private void SyncEmailList()
         {
             EmailListView.Items.Clear();
