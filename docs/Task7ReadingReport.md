@@ -117,3 +117,15 @@
 结果：0 警告、0 错误。
 
 GitHub CI：在 PR 检查里查看 Linux / Windows 两个任务结果；本文件记录提交前实际运行过的本机结果。
+
+
+## 10. 第一次 Windows CI 失败与处理
+
+第一次 Windows CI 的 Linux 任务已通过，Windows 任务失败 1 个测试：`FullDownload_PauseAndResume_StopsBetweenMessagesThenContinues`。失败不是功能断言错误，而是测试只给后台暂停 / 恢复任务 5 秒；Windows CI 并行跑完整套件时慢，5 秒时只有第一封完成。这个测试在修改前已在本机连续运行 5 次都通过，说明它是时间敏感的测试问题，不是本任务改出的服务器 / 本地数据不一致。
+
+处理：`KeeprawMail.Core.Tests/Sync/FullDownloadTests.cs:331` 把测试等待后台任务的上限从 5 秒调到 15 秒，并写明原因。产品代码没有为这个问题加重试或吞错。
+
+修正后再次实际运行：
+
+- `dotnet test KeeprawMail.Core.Tests/KeeprawMail.Core.Tests.csproj -c Release --no-restore -v:m`：360 通过、0 失败、0 跳过。
+- `dotnet build KeeprawMail/KeeprawMail.csproj -c Release -p:Platform=x64 --no-restore -v:m`：0 警告、0 错误。

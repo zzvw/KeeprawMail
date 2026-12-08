@@ -327,7 +327,8 @@ public class FullDownloadTests : IAsyncLifetime
 
     private async Task<T> WaitAsync<T>(Task<T> task)
     {
-        var done = await Task.WhenAny(task, Task.Delay(5000));
+        // Windows CI 并行跑完整套件时线程池和计时器可能明显变慢；这里等的是后台任务结果，不是 UI 响应，给足调度余量。
+        var done = await Task.WhenAny(task, Task.Delay(15000));
         if (!ReferenceEquals(task, done))
         {
             var rows = await _db.MailboxAsync("acc", "INBOX");
