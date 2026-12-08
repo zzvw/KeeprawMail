@@ -140,42 +140,8 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 操作栏：对选中的邮件做操作 -->
-        <CommandBar Grid.Row="0" DefaultLabelPosition="Right" Background="Transparent" IsOpen="False"
-                    OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Margin="4,2,4,2">
-            <AppBarButton Label="回复" Click="ReplyButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE97A;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="全部回复" Click="ReplyAllButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE8C2;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="转发" Click="ForwardButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE89C;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarSeparator/>
-            <AppBarButton Label="归档" Click="ArchiveButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE7B8;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="删除" Click="DeleteButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE74D;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="移动" Click="MoveButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE8DE;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarSeparator/>
-            <AppBarButton Label="标为已读" Click="MarkReadButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE8C3;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="标为未读" Click="MarkUnreadButton_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE715;"/></AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton Label="导出 .eml" Click="ExportMessage_Click">
-                <AppBarButton.Icon><FontIcon Glyph="&#xE74E;"/></AppBarButton.Icon>
-            </AppBarButton>
-        </CommandBar>
-
         <!-- 邮件列表 | 阅读区 | 插件面板 -->
-        <Grid Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <!-- 邮件列表：宽度和折叠状态由 PaneLayout 决定 -->
                 <ColumnDefinition x:Name="ListColumn" Width="392"/>
@@ -430,8 +396,48 @@
 
             <!-- E. Reading Pane with TabView -->
             <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                        <!-- 操作栏：对选中的邮件做操作。回复类带文字，其余只留图标，鼠标停上去显示名称 -->
+                <CommandBar Grid.Row="0" DefaultLabelPosition="Right" Background="Transparent" IsOpen="False"
+                            OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Margin="4,2,4,0">
+                    <AppBarButton Label="回复" Click="ReplyButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE97A;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="全部回复" Click="ReplyAllButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE8C2;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="转发" Click="ForwardButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE89C;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarSeparator/>
+                    <AppBarButton Label="归档" LabelPosition="Collapsed" ToolTipService.ToolTip="归档" Click="ArchiveButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE7B8;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="删除" LabelPosition="Collapsed" ToolTipService.ToolTip="删除" Click="DeleteButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="移动" LabelPosition="Collapsed" ToolTipService.ToolTip="移动" Click="MoveButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE8DE;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarSeparator/>
+                    <AppBarButton Label="标为已读" LabelPosition="Collapsed" ToolTipService.ToolTip="标为已读" Click="MarkReadButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE8C3;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="标为未读" LabelPosition="Collapsed" ToolTipService.ToolTip="标为未读" Click="MarkUnreadButton_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE715;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton Label="导出 .eml" LabelPosition="Collapsed" ToolTipService.ToolTip="导出 .eml" Click="ExportMessage_Click">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74E;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                </CommandBar>
+
                 <!-- Placeholder when no tabs open -->
                 <TextBlock x:Name="PlaceholderText"
+                           Grid.Row="1"
                            Text="选择一封邮件开始阅读"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
@@ -440,6 +446,7 @@
 
                 <!-- TabView for multiple emails -->
                 <TabView x:Name="EmailTabView"
+                         Grid.Row="1"
                          Visibility="Collapsed"
                          VerticalAlignment="Stretch"
                          HorizontalAlignment="Stretch"

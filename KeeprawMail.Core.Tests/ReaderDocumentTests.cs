@@ -301,4 +301,90 @@ public class ReaderDocumentTests : IDisposable
         Assert.Contains("ConnectionAborted", page);
         Assert.Contains("script-src 'none'", page);
     }
+
+    private const string HtmlBody = "<html><body><div style=\"background:#fff;color:#000\">hello</div><img src=\"cid:x\"></body></html>";
+
+    [Fact]
+    public void LightAppearance_HasNoInversionAndNoColorToggle()
+    {
+        var html = ReaderDocument.Build("s", "n", "a@example.test", "d", HtmlBody, true, actionToken: "TOKEN");
+
+        Assert.Contains("--bg:#ffffff", html);
+        Assert.DoesNotContain("color-scheme:dark", html);
+        Assert.Contains("<div class='email-content'>", html);
+        Assert.DoesNotContain("keepraw-colors-", html);
+    }
+
+    [Fact]
+    public void DarkAppearance_InvertsHtmlBody_KeepsImagesOriginal_AndOffersOriginalColors()
+    {
+        var html = ReaderDocument.Build("s", "n", "a@example.test", "d", HtmlBody, true, actionToken: "TOKEN", appearance: ReaderAppearance.Dark);
+
+        Assert.Contains("color-scheme:dark", html);
+        Assert.Contains("--bg:#202020", html);
+        Assert.Contains("<div class='email-content inverted'>", html);
+        Assert.Contains(".email-content.inverted { background: #dfdfdf; color: #1b1b1b; filter: invert(1) hue-rotate(180deg); }", html);
+        Assert.Contains(".email-content.inverted img, .email-content.inverted video, .email-content.inverted picture { filter: invert(1) hue-rotate(180deg); }", html);
+        Assert.Contains("<a href='keepraw-colors-original:TOKEN'>按原样显示</a>", html);
+        Assert.DoesNotContain("keepraw-colors-dark:", html);
+        // 深色只靠样式实现，脚本仍然一律禁止
+        Assert.Contains("script-src 'none'", html);
+        Assert.DoesNotContain("<script", html);
+    }
+
+    [Fact]
+    public void DarkOriginalAppearance_ShowsBodyOnWhiteCard_AndOffersDarkColors()
+    {
+        var html = ReaderDocument.Build("s", "n", "a@example.test", "d", HtmlBody, true, actionToken: "TOKEN", appearance: ReaderAppearance.DarkOriginal);
+
+        Assert.Contains("color-scheme:dark", html);
+        Assert.Contains("<div class='email-content original'>", html);
+        Assert.DoesNotContain("<div class='email-content inverted'>", html);
+        Assert.Contains("<a href='keepraw-colors-dark:TOKEN'>改回深色显示</a>", html);
+        Assert.DoesNotContain("keepraw-colors-original:", html);
+    }
+
+    [Fact]
+    public void DarkAppearance_PlainTextBody_UsesPageColorsWithoutInversion()
+    {
+        var html = ReaderDocument.Build("s", "n", "a@example.test", "d", "plain text", false, actionToken: "TOKEN", appearance: ReaderAppearance.Dark);
+
+        Assert.Contains("color-scheme:dark", html);
+        Assert.Contains("<div class='email-content'>", html);
+        Assert.DoesNotContain("keepraw-colors-", html);
+    }
+
+    [Fact]
+    public void ColorActions_NeedTheReaderToken()
+    {
+        Assert.Equal(ReaderAction.ShowOriginalColors, ReaderDocument.ParseAction("keepraw-colors-original:TOKEN", "TOKEN", out _));
+        Assert.Equal(ReaderAction.ShowDarkColors, ReaderDocument.ParseAction("keepraw-colors-dark:TOKEN", "TOKEN", out _));
+        Assert.Equal(ReaderAction.None, ReaderDocument.ParseAction("keepraw-colors-original:", "TOKEN", out _));
+        Assert.Equal(ReaderAction.None, ReaderDocument.ParseAction("keepraw-colors-original:WRONG", "TOKEN", out _));
+
+        // 邮件正文里自己写的同名链接拿不到口令，生成的页面里只有程序加的那一个
+        var html = ReaderDocument.Build("s", "n", "a", "d", "<html><body><a href='keepraw-colors-original:'>x</a></body></html>", true, actionToken: "TOKEN", appearance: ReaderAppearance.Dark);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "keepraw-colors-original:TOKEN"));
+    }
+
+    [Fact]
+    public void Header_ShowsSenderAvatar_AndAttachmentsAreCards()
+    {
+        var attachments = new[] { new LocalMailAttachment(0, "report.pdf", "application/pdf", 4096) };
+        var html = ReaderDocument.Build("s", "Alice", "alice@example.test", "d", "<p>x</p>", true, attachments, actionToken: "TOKEN");
+
+        var color = KeeprawMail.Core.Layout.SenderAvatar.Colors[KeeprawMail.Core.Layout.SenderAvatar.ColorIndex("Alice", "alice@example.test")];
+        Assert.Contains($"<div class='avatar' style='background:{color}'>A</div>", html);
+        Assert.Contains("附件（1）", html);
+        Assert.Contains("<span class='name'>report.pdf</span><span class='size'>4 KB</span>", html);
+        Assert.Contains("keepraw-attachment-open:TOKEN-0", html);
+        Assert.Equal(KeeprawMail.Core.Layout.SenderAvatar.ColorCount, KeeprawMail.Core.Layout.SenderAvatar.Colors.Count);
+    }
+
+    [Fact]
+    public void ErrorPage_FollowsDarkTheme()
+    {
+        Assert.Contains("color-scheme:dark", ReaderDocument.BuildError("s", "t", "d", dark: true));
+        Assert.DoesNotContain("color-scheme:dark", ReaderDocument.BuildError("s", "t", "d"));
+    }
 }

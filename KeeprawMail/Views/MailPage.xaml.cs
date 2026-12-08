@@ -21,6 +21,8 @@ namespace KeeprawMail.Views
 
         // 每个标签页当前的加载任务（关闭标签页时取消不再需要的正文下载）
         private readonly Dictionary<TabViewItem, System.Threading.CancellationTokenSource> _tabLoads = new();
+        // 每个阅读标签页“按当前选项重新生成页面”的做法：切换深色 / 浅色主题时用它重画已打开的邮件
+        private readonly Dictionary<TabViewItem, Func<System.Threading.Tasks.Task>> _tabReloads = new();
         private const int MaxTabCount = 10;
 
         /// <summary>写信标签页的上下文：账号、回复 / 转发类型、原邮件与正在替换的服务器草稿。</summary>
@@ -120,6 +122,11 @@ namespace KeeprawMail.Views
         {
             this.InitializeComponent();
             InitializePluginUi();
+            ActualThemeChanged += (_, _) =>
+            {
+                foreach (var reload in _tabReloads.Values.ToList())
+                    _ = reload();
+            };
             EmailListView.Loaded += EmailListView_Loaded;
             
             // 手动同步邮件列表 (绕过 Native AOT ItemsSource 问题)
@@ -178,6 +185,7 @@ namespace KeeprawMail.Views
             {
                 if (_openTabs.Remove(id, out var tab))
                 {
+                    _tabReloads.Remove(tab);
                     if (_tabLoads.Remove(tab, out var load))
                     {
                         load.Cancel();
@@ -495,8 +503,9 @@ namespace KeeprawMail.Views
         /// 在标签页中加载邮件：先读本地正文；纯文本用原生控件，HTML 才初始化 WebView2（关闭脚本、拦截导航）。
         /// 任何一步失败都会在标签页里显示阶段和原因，并提供“重试”。
         /// </summary>
-        private async System.Threading.Tasks.Task LoadEmailIntoTabAsync(EmailMessage email, TabViewItem tabItem, Grid host, bool allowRemoteImages = false)
+        private async System.Threading.Tasks.Task LoadEmailIntoTabAsync(EmailMessage email, TabViewItem tabItem, Grid host, bool allowRemoteImages = false, bool originalColors = false)
         {
+            _tabReloads[tabItem] = () => LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages, originalColors);
             CloseWebViews(host);
             host.Children.Clear();
             host.RowDefinitions.Clear();
@@ -562,15 +571,23 @@ namespace KeeprawMail.Views
                 var rememberedImages = load.Success && await App.SettingsService.GetRemoteImagesAllowedForSenderAsync(email.SenderAddress);
                 var showRemoteImages = allowRemoteImages || rememberedImages;
                 var actionToken = ReaderDocument.NewActionToken();
+                var dark = ActualTheme == ElementTheme.Dark;
+                var appearance = !dark ? ReaderAppearance.Light
+                    : originalColors ? ReaderAppearance.DarkOriginal
+                    : ReaderAppearance.Dark;
                 var html = load.Success
-                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content, load.IsHtml, load.Attachments, load.InlineImages, showRemoteImages, actionToken)
-                    : ReaderDocument.BuildError(email.Subject, "无法显示邮件正文", load.Error ?? "未知错误");
+                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content, load.IsHtml, load.Attachments, load.InlineImages, showRemoteImages, actionToken, appearance)
+                    : ReaderDocument.BuildError(email.Subject, "无法显示邮件正文", load.Error ?? "未知错误", dark);
 
                 stage = "创建 WebView2";
                 var webView = new WebView2
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Stretch
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    // 页面画出来之前的底色跟主题一致，深色下不闪白
+                    DefaultBackgroundColor = dark
+                        ? Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)
+                        : Microsoft.UI.Colors.White,
                 };
                 contentHost.Children.Add(webView);
                 EmailTabView.UpdateLayout();
@@ -650,10 +667,16 @@ namespace KeeprawMail.Views
                     switch (ReaderDocument.ParseAction(e.Uri, actionToken, out var attachmentIndex))
                     {
                         case ReaderAction.ShowImages:
-                            _ = LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true);
+                            _ = LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true, originalColors);
                             break;
                         case ReaderAction.ShowImagesAlways:
-                            _ = RememberSenderImagesAndReloadAsync(email, tabItem, host);
+                            _ = RememberSenderImagesAndReloadAsync(email, tabItem, host, originalColors);
+                            break;
+                        case ReaderAction.ShowOriginalColors:
+                            _ = LoadEmailIntoTabAsync(email, tabItem, host, showRemoteImages, originalColors: true);
+                            break;
+                        case ReaderAction.ShowDarkColors:
+                            _ = LoadEmailIntoTabAsync(email, tabItem, host, showRemoteImages, originalColors: false);
                             break;
                         case ReaderAction.OpenAttachment:
                             _ = OpenAttachmentAsync(email, attachmentIndex, load.Attachments);
@@ -721,10 +744,10 @@ namespace KeeprawMail.Views
             host.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         }
 
-        private async System.Threading.Tasks.Task RememberSenderImagesAndReloadAsync(EmailMessage email, TabViewItem tabItem, Grid host)
+        private async System.Threading.Tasks.Task RememberSenderImagesAndReloadAsync(EmailMessage email, TabViewItem tabItem, Grid host, bool originalColors)
         {
             await App.SettingsService.SaveRemoteImagesAllowedForSenderAsync(email.SenderAddress, true);
-            await LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true);
+            await LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true, originalColors);
         }
 
         private static StackPanel BuildLoadingPanel()
@@ -863,6 +886,7 @@ namespace KeeprawMail.Views
 
         private void CloseTab(TabViewItem tabItem)
         {
+            _tabReloads.Remove(tabItem);
             if (_tabLoads.Remove(tabItem, out var load))
             {
                 load.Cancel(); // 不再需要的正文下载随之取消（同一邮件仍被其它请求等待时不受影响）
