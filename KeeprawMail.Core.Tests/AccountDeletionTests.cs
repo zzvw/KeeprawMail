@@ -47,6 +47,7 @@ public class AccountDeletionTests : IDisposable
         foreach (var (id, email, mails) in accounts)
         {
             await repo.SaveAsync(new AccountRecord { Id = id, Email = email, Password = "pw-" + id });
+            await _store.SetAsync(CredentialKeys.AccountProxyAuth(id), new ProxyCredentials("proxy-user-" + id, "proxy-pass-" + id).Serialize());
             var list = new List<StoredEmail>();
             for (var i = 0; i < mails; i++)
             {
@@ -137,6 +138,8 @@ public class AccountDeletionTests : IDisposable
         await Emails.IntegrityCheckAsync();
         Assert.All(gmPaths, p => Assert.True(File.Exists(p)));
         Assert.Equal("pw-gm", await new AccountSecretsService(_store, new NoRefresh()).GetPasswordAsync("gm"));
+        Assert.True(_store.Data.ContainsKey(CredentialKeys.AccountProxyAuth("gm")));
+        Assert.False(_store.Data.ContainsKey(CredentialKeys.AccountProxyAuth("qq")));
     }
 
     [Fact]

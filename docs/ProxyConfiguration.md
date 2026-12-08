@@ -10,9 +10,10 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
 | SMTP 发信 | ✅ |
 | OAuth Token 交换（登录） | ✅ |
 | OAuth Token 刷新 | ✅ |
-| Google 用户信息（获取邮箱地址） | ✅ |
-| 系统浏览器中的 Google 登录页 | ❌ 由浏览器 / 系统代理决定，本应用无法控制 |
-| 登录回调 `http://127.0.0.1:<端口>/` | ❌ 本机回环，不需要代理 |
+| Google 用户信息请求（获取邮箱地址） | ✅ |
+| Microsoft ID Token 邮箱识别 | 本机解析，无网络请求 |
+| 系统浏览器中的 Google / Microsoft 登录页 | ❌ 由浏览器 / 系统代理决定，本应用无法控制 |
+| 登录回调 `http://127.0.0.1:<端口>/`（Google）或 `http://localhost:<端口>/`（Microsoft） | ❌ 本机回环，不需要代理 |
 
 ## 全局代理与账号代理
 
@@ -34,7 +35,19 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
   * HttpClient 使用 .NET 原生 `socks5://` 支持；IMAP/SMTP 使用 MailKit 的 `Socks5Client`。
   * 旧版本曾把 SOCKS5 配置当成 HTTP 代理发给 OAuth 请求（只在 Mixed 端口碰巧可用），本版本已移除。
 * **SOCKS4 / SOCKS4A**：不再支持。若旧数据库里有这类配置，连接时会提示改为 SOCKS5 或 HTTP。
-* 暂不支持需要用户名/密码认证的代理。
+* 支持需要用户名/密码认证的 HTTP 代理（`Proxy-Authorization: Basic`）和 SOCKS5 代理（RFC 1929 用户名/密码握手）。
+
+### 代理认证
+
+全局代理和账号覆盖代理都可以填写用户名、密码：
+
+* 全局代理：设置 → Global Proxy；
+* 账号代理：添加账号页或设置 → 账号 → Edit Proxy；
+* 代理密码不写入 SQLite，而是和邮箱密码、OAuth Token 一样存入当前用户的加密凭据存储；
+* 删除账号时会同时删除该账号自己的代理凭据；
+* 使用 `Use Global Settings` 的账号读取全局代理凭据，不会复制一份。
+
+填写代理密码时必须同时填写用户名。密码不会出现在日志、诊断文本或 `ProxyEndpoint.ToString()` 中。
 
 ### 端口怎么选
 
@@ -62,3 +75,4 @@ IMAP、SMTP、HTTPS 共用同一套校验策略（`TlsPolicy`）：
 
 - [如何获取 Gmail Client ID](HowToGetGmailClientId.md)
 - [凭据存储与迁移](CredentialStorage.md)
+- [如何获取 Microsoft Client ID](HowToGetMicrosoftClientId.md)

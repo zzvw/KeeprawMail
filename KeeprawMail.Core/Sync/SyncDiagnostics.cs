@@ -143,7 +143,7 @@ public static class MailConnectionDiagnostics
     private static string DescribeProxyProtocol(string message, ProxyEndpoint proxy, string proxyText, string target)
     {
         if (message.Contains("authentication", StringComparison.OrdinalIgnoreCase) || message.Contains("407"))
-            return $"{proxyText}要求用户名/密码认证，本应用暂不支持代理认证，请在代理软件中允许本机免认证访问。";
+            return $"{proxyText}要求用户名/密码认证。请在设置中填写代理用户名和密码；已填写时请确认它们正确。";
         if (message.Contains("refused", StringComparison.OrdinalIgnoreCase))
             return $"{proxyText}可用，但邮件服务器 {target} 拒绝了经代理的连接（端口错误，或代理出口无法访问该服务器）。";
 
@@ -159,12 +159,12 @@ public static class MailConnectionDiagnostics
     {
         MailSyncException mse => mse,
         OAuthReauthorizationRequiredException => new MailSyncException(SyncStage.Authenticate,
-            $"{email} 的 Google 授权已失效或被撤销，请在「设置 → 账号」中点击“重新授权”。", ex),
+            $"{email} 的 OAuth 授权已失效或被撤销，请在「设置 → 账号」中点击“重新授权”。", ex),
         OAuthException oe => new MailSyncException(SyncStage.Authenticate, $"获取 {email} 的访问令牌失败：{oe.Message}", ex),
         HttpRequestException hre => new MailSyncException(SyncStage.Authenticate,
-            $"刷新 {email} 的访问令牌时无法连接 Google（经同一代理）：{hre.Message}", ex),
+            $"刷新 {email} 的访问令牌时无法连接 OAuth 服务（经同一代理）：{hre.Message}", ex),
         AuthenticationException when isOAuth => new MailSyncException(SyncStage.Authenticate,
-            $"IMAP 服务器拒绝了 {email} 的 XOAUTH2 登录（令牌已刷新重试仍失败）。请重新授权；若仍失败，确认 Google 账号已开启 IMAP。", ex),
+            $"IMAP 服务器拒绝了 {email} 的 XOAUTH2 登录（令牌已刷新重试仍失败）。请重新授权；若仍失败，确认该账号已开启 IMAP。", ex),
         AuthenticationException => new MailSyncException(SyncStage.Authenticate,
             $"服务器拒绝了 {email} 的登录：密码或授权码错误（QQ/163 等需要使用授权码），或账号未开启 IMAP。", ex),
         _ => new MailSyncException(SyncStage.Authenticate, $"{email} 登录失败：{ex.Message}", ex),

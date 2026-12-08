@@ -98,6 +98,99 @@ public class ProxyRoutingTests
         Assert.Single(oauth.TokenRequests);
     }
 
+
+    [Fact]
+    public async Task TokenRefresh_GoesThroughAuthenticatedHttpProxy()
+    {
+        using var oauth = new FakeOAuthServer();
+        await using var proxy = new TestHttpProxy { RequiredUsername = "proxy-user", RequiredPassword = "proxy-pass" };
+        proxy.Map("oauth.test", 80, oauth.Port);
+
+        using var factory = new NetworkClientFactory();
+        var client = new GmailOAuthClient(new GmailOAuthOptions
+        {
+            ClientId = "test-client",
+            TokenEndpoint = new Uri("http://oauth.test/token"),
+        }, factory.CreateHttpClient, new FakeBrowser());
+
+        var result = await client.RefreshAsync("refresh-1", new ProxyEndpoint(ProxyKind.Http, "127.0.0.1", proxy.Port, "proxy-user", "proxy-pass"), default);
+
+        Assert.StartsWith("access-r", result.AccessToken);
+        Assert.Contains("oauth.test:80", proxy.Targets);
+        Assert.True(proxy.ValidAuth > 0, "HTTP 代理应收到正确的 Proxy-Authorization");
+    }
+
+    [Fact]
+    public async Task TokenRefresh_GoesThroughAuthenticatedSocks5Proxy()
+    {
+        using var oauth = new FakeOAuthServer();
+        await using var proxy = new TestSocks5Proxy { RequireAuth = true, ExpectedUsername = "proxy-user", ExpectedPassword = "proxy-pass" };
+        proxy.Map("oauth.test", 80, oauth.Port);
+
+        using var factory = new NetworkClientFactory();
+        var client = new GmailOAuthClient(new GmailOAuthOptions
+        {
+            ClientId = "test-client",
+            TokenEndpoint = new Uri("http://oauth.test/token"),
+        }, factory.CreateHttpClient, new FakeBrowser());
+
+        var result = await client.RefreshAsync("refresh-1", new ProxyEndpoint(ProxyKind.Socks5, "127.0.0.1", proxy.Port, "proxy-user", "proxy-pass"), default);
+
+        Assert.StartsWith("access-r", result.AccessToken);
+        Assert.Contains("oauth.test:80", proxy.Targets);
+        Assert.True(proxy.ValidAuth > 0, "SOCKS5 代理应完成用户名/密码握手");
+    }
+
+    [Theory, MemberData(nameof(ProxyKinds))]
+    public async Task Imap_GoesThroughAuthenticatedProxy(ProxyKind kind)
+    {
+        await using var imapServer = LineServer.Imap();
+        await using var proxy = NewProxy(kind);
+        if (proxy is TestHttpProxy http)
+        {
+            http.RequiredUsername = "proxy-user";
+            http.RequiredPassword = "proxy-pass";
+        }
+        else if (proxy is TestSocks5Proxy socks)
+        {
+            socks.RequireAuth = true;
+            socks.ExpectedUsername = "proxy-user";
+            socks.ExpectedPassword = "proxy-pass";
+        }
+        proxy.Map("imap.test", 143, imapServer.Port);
+
+        using var client = new ImapClient();
+        NetworkClientFactory.ConfigureMailClient(client, new ProxyEndpoint(kind, "127.0.0.1", proxy.Port, "proxy-user", "proxy-pass"));
+        client.Timeout = 8000;
+        await client.ConnectAsync("imap.test", 143, SecureSocketOptions.None);
+
+        Assert.True(client.IsConnected);
+        Assert.Contains("imap.test:143", proxy.Targets);
+        if (proxy is TestHttpProxy hp) Assert.True(hp.ValidAuth > 0);
+        if (proxy is TestSocks5Proxy sp) Assert.True(sp.ValidAuth > 0);
+        await client.DisconnectAsync(false);
+    }
+
+    [Fact]
+    public async Task ProxyCredentials_SaveReadApply_AndEmptyDeletes()
+    {
+        var store = new InMemoryCredentialStore();
+        var service = new ProxyCredentialService(store);
+        var credentials = new ProxyCredentials("user", "pass");
+
+        await service.SaveAccountAsync("acc", credentials);
+        var read = await service.GetAccountAsync("acc");
+        Assert.Equal(credentials, read);
+
+        var endpoint = ProxyCredentialService.Apply(new ProxyEndpoint(ProxyKind.Http, "proxy.test", 8080), read);
+        Assert.Equal("user", endpoint.Username);
+        Assert.Equal("pass", endpoint.Password);
+        Assert.DoesNotContain("pass", endpoint.ToString());
+
+        await service.SaveAccountAsync("acc", new ProxyCredentials("", ""));
+        Assert.Null(await service.GetAccountAsync("acc"));
+    }
+
     [Fact]
     public async Task Socks5Config_AgainstHttpOnlyProxy_Fails_NoPretending()
     {

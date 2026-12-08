@@ -638,3 +638,33 @@ PR #6 当前搜索范围是本机已经同步邮件的：主题、发件人姓�
 - [ ] 自动收信运行时连续点击手动刷新，不应出现同步错误、重复邮件或 SQLite 锁错误；状态栏最终只显示一致的同步结果。
 - [ ] 自动同步正在进行时打开一封尚未完整下载的邮件，正文仍能下载；随后同一封邮件不重复下载 `.eml`。
 - [ ] 自动同步、手动刷新和阅读下载同时发生后，文件夹未读数、托盘未读数和列表内容一致。
+
+## 26. 任务 9：Microsoft OAuth 登录与代理认证（状态：待人工验证）
+
+准备：使用本 PR 的 Windows AOT 产物；按 docs/HowToGetMicrosoftClientId.md 创建自己的 Microsoft Client ID，并在 `%LOCALAPPDATA%\KeeprawMail\oauth.credentials.json` 或环境变量中配置。准备个人 Outlook/Hotmail 账号和一个工作或学校 Microsoft 365 测试账号（如果可用）。开始前完整备份 `%LOCALAPPDATA%\KeeprawMail\`。我没有真实 Windows 桌面和真实 Microsoft 账号，以下项目都不能写成“已验证”。
+
+### 26.1 Microsoft OAuth 添加账号
+
+- [ ] 添加账号页选择 `Outlook / Hotmail / Microsoft 365` 后，看到“使用 Microsoft 登录”，密码输入框仍隐藏。
+- [ ] 点击登录后打开系统默认浏览器，地址是 `login.microsoftonline.com/common/...`，页面列出 IMAP / SMTP 权限；完成授权后浏览器跳转回 `http://localhost:<随机端口>/`，浏览器显示“登录成功”，应用回到账号列表并出现该账号。
+- [ ] 账号自动使用 `outlook.office365.com:993` 和 `smtp.office365.com:587`；邮箱地址就是浏览器里选择的账号，不是手工输入错误的另一邮箱。
+- [ ] 授权页上取消登录或关掉浏览器，应用显示明确失败原因，不会创建半个账号。
+- [ ] 授权成功后能同步收件箱、发一封测试邮件；断网重开后仍能刷新 Token，不要求重新登录。
+- [ ] 在 Microsoft 账号安全页撤销应用授权，等待 Access Token 过期或重启后同步，状态显示“需要重新授权”；设置页点“重新授权”并选择同一个邮箱后恢复同步，不创建重复账号。
+- [ ] 重新授权时故意选择另一个 Microsoft 邮箱，应用明确拒绝并提示账号不匹配；原账号的旧 Token 不被覆盖，重新选择正确邮箱后仍可恢复。
+
+### 26.2 Client ID 配置与错误显示
+
+- [ ] 没有配置 Microsoft Client ID 时点击“使用 Microsoft 登录”，界面直接显示缺少配置和配置文件位置，不闪退、不打开浏览器。
+- [ ] 环境变量 `KEEPRAWMAIL_MICROSOFT_CLIENT_ID` 和 `oauth.credentials.json` 都存在时，环境变量优先。
+- [ ] 搜索源码和 `git status` 确认 Client ID / secret 没有被写入仓库或日志。
+
+### 26.3 带用户名密码的代理
+
+- [ ] 准备需要用户名密码的 HTTP 代理。设置 → Global Proxy 填 HTTP、主机、端口、用户名、错误密码；同步应失败并明确提示代理认证失败。
+- [ ] 改成正确密码后，IMAP 同步、SMTP 发信、OAuth Token 刷新都成功；代理软件日志能看到应用连接。
+- [ ] 准备需要用户名密码的 SOCKS5 代理，重复上两项；协议选错（HTTP 端口选 SOCKS5 或反过来）时报错明确，不会静默改成直连。
+- [ ] 账号 Edit Proxy 选择 HTTP/SOCKS5 覆盖全局代理并填写该账号自己的用户名密码；保存后此账号走覆盖代理，其它账号仍走全局代理。
+- [ ] 重启应用后代理认证仍有效，不需要重输密码；打开 `keepraw.db` 只能看到代理类型 / 主机 / 端口，搜索不到代理密码。
+- [ ] 删除带账号代理认证的账号后，再添加同名账号，旧代理密码不会自动生效；需要重新填写。
+- [ ] 导出备份时选择加密导出凭据，换到同一 Windows 用户的干净数据目录恢复后，代理认证仍有效；不导出凭据时恢复后需要重新填写代理密码。

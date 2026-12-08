@@ -20,14 +20,20 @@ public sealed class TokenManager
     public static readonly TimeSpan RefreshSkew = TimeSpan.FromMinutes(5);
 
     private readonly ICredentialStore _store;
-    private readonly ITokenRefresher _refresher;
+    private readonly Func<string?, ITokenRefresher> _refresherSelector;
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
 
     public TokenManager(ICredentialStore store, ITokenRefresher refresher, TimeProvider? time = null)
+        : this(store, _ => refresher, time)
+    {
+    }
+
+    /// <summary>按 Token 集合里保存的服务商键选择刷新器；旧数据没有键时由选择器给默认值。</summary>
+    public TokenManager(ICredentialStore store, Func<string?, ITokenRefresher> refresherSelector, TimeProvider? time = null)
     {
         _store = store;
-        _refresher = refresher;
+        _refresherSelector = refresherSelector;
         _time = time ?? TimeProvider.System;
     }
 
@@ -77,18 +83,20 @@ public sealed class TokenManager
             TokenRefreshResult refreshed;
             try
             {
-                refreshed = await _refresher.RefreshAsync(tokens.RefreshToken, proxy, ct).ConfigureAwait(false);
+                refreshed = await _refresherSelector(tokens.Provider).RefreshAsync(tokens.RefreshToken, proxy, ct).ConfigureAwait(false);
             }
             catch (OAuthReauthorizationRequiredException ex)
             {
-                // 用带账号提示的版本重抛
-                throw new OAuthReauthorizationRequiredException(accountHint, ex.Message);
+                // 用带账号提示的版本重抛；保留服务商与服务器返回的撤销原因
+                var reason = string.IsNullOrEmpty(ex.Reason) ? ex.AccountHint : $"{ex.AccountHint}: {ex.Reason}";
+                throw new OAuthReauthorizationRequiredException(accountHint, reason);
             }
 
             var updated = new OAuthTokenSet(
                 refreshed.NewRefreshToken ?? tokens.RefreshToken,
                 refreshed.AccessToken,
-                refreshed.ExpiresAt);
+                refreshed.ExpiresAt,
+                tokens.Provider);
 
             await _store.SetAsync(CredentialKeys.OAuthTokens(accountId), updated.Serialize(), ct).ConfigureAwait(false);
             return refreshed.AccessToken;

@@ -269,20 +269,21 @@ public sealed partial class MailBackupService
     private async Task<string> ExportCredentialsJsonAsync(List<BackupAccount> accounts, CancellationToken ct)
     {
         var items = new JsonArray();
+        async Task AddIfPresentAsync(string key)
+        {
+            var value = await _secrets!.Store.GetAsync(key, ct).ConfigureAwait(false);
+            if (value != null)
+                items.Add((JsonNode)new JsonObject { ["key"] = key, ["value"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) });
+        }
+
+        await AddIfPresentAsync(CredentialKeys.GlobalProxyAuth);
         foreach (var account in accounts)
         {
             if (account.AuthType == AccountAuthTypes.OAuth2)
-            {
-                var value = await _secrets!.Store.GetAsync(CredentialKeys.OAuthTokens(account.Id), ct).ConfigureAwait(false);
-                if (value != null)
-                    items.Add((JsonNode)new JsonObject { ["key"] = CredentialKeys.OAuthTokens(account.Id), ["value"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) });
-            }
+                await AddIfPresentAsync(CredentialKeys.OAuthTokens(account.Id));
             else
-            {
-                var value = await _secrets!.Store.GetAsync(CredentialKeys.Password(account.Id), ct).ConfigureAwait(false);
-                if (value != null)
-                    items.Add((JsonNode)new JsonObject { ["key"] = CredentialKeys.Password(account.Id), ["value"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) });
-            }
+                await AddIfPresentAsync(CredentialKeys.Password(account.Id));
+            await AddIfPresentAsync(CredentialKeys.AccountProxyAuth(account.Id));
         }
         return new JsonObject { ["version"] = 1, ["items"] = items }.ToJsonString();
     }

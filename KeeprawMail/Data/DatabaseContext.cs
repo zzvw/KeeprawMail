@@ -376,7 +376,11 @@ namespace KeeprawMail.Data
             Password = a.Password,
             PendingOAuthTokens = string.IsNullOrEmpty(a.RefreshToken)
                 ? null
-                : new OAuthTokenSet(a.RefreshToken!, a.OAuthToken, a.TokenExpiration),
+                : new OAuthTokenSet(
+                    a.RefreshToken!,
+                    a.OAuthToken,
+                    a.TokenExpiration,
+                    a.Provider == Models.EmailProvider.Outlook ? OAuthProviders.Microsoft : OAuthProviders.Google),
         };
 
         private static Models.AccountProfile FromRecord(AccountRecord r) => new()

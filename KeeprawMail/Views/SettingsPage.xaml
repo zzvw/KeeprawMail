@@ -100,7 +100,7 @@
                             
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                                 <Button Content="Re-authorize"
-                                        ToolTipService.ToolTip="Google 授权失效时，在浏览器中重新授权此账号（账号与本地邮件保留）"
+                                        ToolTipService.ToolTip="OAuth 授权失效时，在浏览器中重新授权此账号（账号与本地邮件保留）"
                                         Visibility="{x:Bind IsOAuth}"
                                         Click="ReauthorizeAccount_Click"
                                         Tag="{x:Bind Id}"/>
@@ -152,6 +152,10 @@
                            Minimum="1"
                            Maximum="65535"
                            SpinButtonPlacementMode="Inline"/>
+                <TextBox x:Name="ProxyUsernameTextBox"
+                         Header="Proxy Username（可空）"/>
+                <PasswordBox x:Name="ProxyPasswordBox"
+                             Header="Proxy Password（可空，保存在安全凭据存储）"/>
                 <Button Content="Save Proxy Settings" 
                         Click="SaveProxy_Click"
                         Style="{StaticResource AccentButtonStyle}"/>

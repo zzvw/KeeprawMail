@@ -27,7 +27,8 @@ namespace KeeprawMail.Views
             {
                 // 确保控件已初始化
                 if (DarkModeToggle == null || ProxyTypeComboBox == null || 
-                    ProxyHostTextBox == null || ProxyPortNumberBox == null)
+                    ProxyHostTextBox == null || ProxyPortNumberBox == null ||
+                    ProxyUsernameTextBox == null || ProxyPasswordBox == null)
                 {
                     System.Diagnostics.Debug.WriteLine("⚠️ 设置页面控件未初始化，跳过加载");
                     return;
@@ -71,9 +72,12 @@ namespace KeeprawMail.Views
                     }
                 }
 
-                // 设置代理主机和端口
+                // 设置代理主机、端口和认证（认证只来自安全凭据存储）
                 ProxyHostTextBox.Text = proxy.Host;
                 ProxyPortNumberBox.Value = proxy.Port;
+                var proxyAuth = await Services.AppServices.ProxyCredentials.GetGlobalAsync();
+                ProxyUsernameTextBox.Text = proxyAuth?.Username ?? "";
+                ProxyPasswordBox.Password = proxyAuth?.Password ?? "";
                 DataDirectoryText.Text = "当前数据目录：" + Data.AppPaths.Root + (Data.AppPaths.Location.IsPortable ? "（便携模式）" : "");
             }
             catch (Exception ex)
@@ -238,7 +242,7 @@ namespace KeeprawMail.Views
         private void ProxyType_Changed(object sender, SelectionChangedEventArgs e)
         {
             // 确保控件已初始化
-            if (ProxyHostTextBox == null || ProxyPortNumberBox == null)
+            if (ProxyHostTextBox == null || ProxyPortNumberBox == null || ProxyUsernameTextBox == null || ProxyPasswordBox == null)
             {
                 return;
             }
@@ -249,6 +253,8 @@ namespace KeeprawMail.Views
                 var isProxyEnabled = item.Tag?.ToString() != "NONE";
                 ProxyHostTextBox.IsEnabled = isProxyEnabled;
                 ProxyPortNumberBox.IsEnabled = isProxyEnabled;
+                ProxyUsernameTextBox.IsEnabled = isProxyEnabled;
+                ProxyPasswordBox.IsEnabled = isProxyEnabled;
             }
         }
 
@@ -287,8 +293,16 @@ namespace KeeprawMail.Views
                     Port = (int)ProxyPortNumberBox.Value
                 };
 
-                // 保存到数据库
+                if ((proxyType == "HTTP" || proxyType == "SOCKS5") && ProxyPasswordBox.Password.Length > 0 && ProxyUsernameTextBox.Text.Trim().Length == 0)
+                {
+                    await ShowErrorDialog("验证失败", "填写代理密码时必须同时填写代理用户名");
+                    return;
+                }
+
+                // 保存到数据库；代理用户名 / 密码进入安全凭据存储，不写 SQLite
                 await App.SettingsService.SaveGlobalProxyAsync(proxyConfig);
+                await Services.AppServices.ProxyCredentials.SaveGlobalAsync(
+                    new KeeprawMail.Core.Networking.ProxyCredentials(ProxyUsernameTextBox.Text.Trim(), ProxyPasswordBox.Password));
                 await App.MainViewModel.RestartAutoReceiveAsync();
 
                 // 显示成功提示
@@ -518,6 +532,17 @@ namespace KeeprawMail.Views
                         Maximum = 65535,
                         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline
                     };
+                    var existingProxyAuth = await Services.AppServices.ProxyCredentials.GetAccountAsync(account.Id);
+                    var proxyUsernameBox = new TextBox
+                    {
+                        Header = "Proxy Username（可空）",
+                        Text = existingProxyAuth?.Username ?? ""
+                    };
+                    var proxyPasswordBox = new PasswordBox
+                    {
+                        Header = "Proxy Password（可空，保存在安全凭据存储）",
+                        Password = existingProxyAuth?.Password ?? ""
+                    };
                     
                     // 根据代理类型启用/禁用输入框
                     void UpdateInputState()
@@ -526,6 +551,8 @@ namespace KeeprawMail.Views
                         var isEnabled = tag == "HTTP" || tag == "SOCKS5";
                         proxyHostBox.IsEnabled = isEnabled;
                         proxyPortBox.IsEnabled = isEnabled;
+                        proxyUsernameBox.IsEnabled = isEnabled;
+                        proxyPasswordBox.IsEnabled = isEnabled;
                     }
                     
                     proxyTypeCombo.SelectionChanged += (s, e) => UpdateInputState();
@@ -534,6 +561,8 @@ namespace KeeprawMail.Views
                     panel.Children.Add(proxyTypeCombo);
                     panel.Children.Add(proxyHostBox);
                     panel.Children.Add(proxyPortBox);
+                    panel.Children.Add(proxyUsernameBox);
+                    panel.Children.Add(proxyPasswordBox);
                     
                     dialog.Content = panel;
 
@@ -566,13 +595,24 @@ namespace KeeprawMail.Views
                             newProxyPort = 0;
                         }
 
+                        if ((newProxyType == "HTTP" || newProxyType == "SOCKS5") && proxyPasswordBox.Password.Length > 0 && proxyUsernameBox.Text.Trim().Length == 0)
+                        {
+                            await ShowErrorDialog("验证失败", "填写代理密码时必须同时填写代理用户名");
+                            return;
+                        }
+
                         // 更新账号代理设置
                         account.ProxyType = newProxyType;
                         account.ProxyHost = newProxyHost;
                         account.ProxyPort = newProxyPort;
                         
-                        // 保存到数据库
+                        // 保存到数据库；代理用户名 / 密码只进入安全凭据存储
                         await dbContext.SaveAccountAsync(account);
+                        if (newProxyType == "HTTP" || newProxyType == "SOCKS5")
+                            await Services.AppServices.ProxyCredentials.SaveAccountAsync(account.Id,
+                                new KeeprawMail.Core.Networking.ProxyCredentials(proxyUsernameBox.Text.Trim(), proxyPasswordBox.Password));
+                        else
+                            await Services.AppServices.ProxyCredentials.DeleteAccountAsync(account.Id);
                         await App.MainViewModel.RestartAutoReceiveAccountAsync(account.Id, account.Email);
                         
                         // 重新加载账号列表
@@ -589,7 +629,7 @@ namespace KeeprawMail.Views
             }
         }
         /// <summary>
-        /// 重新授权按钮点击事件：Refresh Token 失效时，不删除账号即可重新完成 Google 授权。
+        /// 重新授权按钮点击事件：Refresh Token 失效时，不删除账号即可重新完成 OAuth 授权。
         /// 授权返回的邮箱必须与该账号一致，否则拒绝保存。
         /// </summary>
         private async void ReauthorizeAccount_Click(object sender, RoutedEventArgs e)
@@ -608,7 +648,7 @@ namespace KeeprawMail.Views
                     return;
                 }
 
-                await Services.AppServices.ReauthorizeGmailAsync(account);
+                await Services.AppServices.ReauthorizeOAuthAsync(account);
                 await App.MainViewModel.RestartAutoReceiveAccountAsync(account.Id, account.Email);
 
                 // 重新授权只证明新 Token 已获取并保存，不代表已经能收信：提示并让用户立即做一次受控同步

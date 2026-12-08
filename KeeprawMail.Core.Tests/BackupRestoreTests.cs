@@ -120,8 +120,11 @@ public sealed class BackupRestoreTests
                 BodyState = MailDownloadState.Complete, PreviewState = PreviewState.NoText,
             }
         });
+        var secrets = source.RepoSecrets();
+        await secrets.Store.SetAsync(CredentialKeys.GlobalProxyAuth, new Core.Networking.ProxyCredentials("global-user", "global-pass").Serialize());
+        await secrets.Store.SetAsync(CredentialKeys.AccountProxyAuth(AccountId), new Core.Networking.ProxyCredentials("account-user", "account-pass").Serialize());
         var zip = Path.Combine(source.Root, "with-credentials.zip");
-        await new MailBackupService(source.Cs, source.RawStore, source.RepoSecrets()).ExportAsync(zip, "correct horse");
+        await new MailBackupService(source.Cs, source.RawStore, secrets).ExportAsync(zip, "correct horse");
 
         using var target = new SyncTestDb();
         await target.Repo.EnsureSchemaAsync();
@@ -132,9 +135,11 @@ public sealed class BackupRestoreTests
         Assert.Equal(0, await target.ScalarAsync("SELECT COUNT(*) FROM Accounts"));
 
         var ok = await service.ImportAsync(zip, "correct horse");
-        Assert.Equal(1, ok.CredentialsRestored);
+        Assert.Equal(3, ok.CredentialsRestored);
         Assert.Empty(ok.AccountsMissingCredentials);
         Assert.True(target.Credentials.Data.ContainsKey(CredentialKeys.Password(AccountId)));
+        Assert.Equal("global-pass", Core.Networking.ProxyCredentials.Deserialize(target.Credentials.Data[CredentialKeys.GlobalProxyAuth]).Password);
+        Assert.Equal("account-pass", Core.Networking.ProxyCredentials.Deserialize(target.Credentials.Data[CredentialKeys.AccountProxyAuth(AccountId)]).Password);
     }
 
     [Fact]

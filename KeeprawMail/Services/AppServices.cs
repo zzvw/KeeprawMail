@@ -20,6 +20,7 @@ namespace KeeprawMail.Services
             new ProtectedFileCredentialStore(ProtectedFileCredentialStore.DefaultDirectory, new DpapiSecretProtector()));
 
         private static readonly Lazy<NetworkClientFactory> LazyNetwork = new(() => new NetworkClientFactory());
+        private static readonly Lazy<ProxyCredentialService> LazyProxyCredentials = new(() => new ProxyCredentialService(CredentialStore));
 
         private static readonly Lazy<GmailOAuthClient> LazyGmail = new(() =>
         {
@@ -34,15 +35,33 @@ namespace KeeprawMail.Services
                 new SystemBrowserLauncher());
         });
 
-        private static readonly Lazy<AccountSecretsService> LazySecrets = new(() => new AccountSecretsService(CredentialStore, new LazyGmailRefresher()));
+        private static readonly Lazy<MicrosoftOAuthClient> LazyMicrosoft = new(() =>
+        {
+            OAuthCredentials.EnsureMicrosoftConfigured();
+            return new MicrosoftOAuthClient(
+                new MicrosoftOAuthOptions
+                {
+                    ClientId = OAuthCredentials.MicrosoftClientId,
+                    ClientSecret = OAuthCredentials.MicrosoftClientSecret.Length > 0 ? OAuthCredentials.MicrosoftClientSecret : null,
+                },
+                Network.CreateHttpClient,
+                new SystemBrowserLauncher());
+        });
+
+        private static readonly Lazy<AccountSecretsService> LazySecrets = new(() =>
+            new AccountSecretsService(CredentialStore, SelectRefresher));
 
         /// <summary>DPAPI(CurrentUser) 加密的凭据存储。</summary>
         public static ICredentialStore CredentialStore => LazyStore.Value;
 
         public static NetworkClientFactory Network => LazyNetwork.Value;
 
+        /// <summary>代理用户名 / 密码的凭据存储入口。</summary>
+        public static ProxyCredentialService ProxyCredentials => LazyProxyCredentials.Value;
+
         /// <summary>未配置 Client ID 时访问会抛出带操作指引的异常。</summary>
         public static GmailOAuthClient Gmail => LazyGmail.Value;
+        public static MicrosoftOAuthClient Microsoft => LazyMicrosoft.Value;
 
         /// <summary>
         /// 账号凭据服务（进程单例）：密码、OAuth Token、迁移、删除共用同一个存储；
@@ -53,13 +72,39 @@ namespace KeeprawMail.Services
         /// <summary>唯一的 Token 管理服务。</summary>
         public static TokenManager Tokens => Secrets.Tokens;
 
-        /// <summary>
-        /// 解析账号最终生效的代理（全局 + 账号继承/直连/覆盖）。
-        /// </summary>
+        private static ITokenRefresher SelectRefresher(string? provider) => provider switch
+        {
+            null or "" or OAuthProviders.Google => Gmail, // 旧数据没有 provider 字段，全部是本任务之前的 Google 授权
+            OAuthProviders.Microsoft => Microsoft,
+            _ => throw new InvalidOperationException($"未知的 OAuth 服务商：{provider}"),
+        };
+
+        /// <summary>解析账号最终生效的代理（全局 + 账号继承/直连/覆盖），并补上凭据存储里的代理认证。</summary>
         public static async Task<ProxyEndpoint> ResolveProxyAsync(AccountProfile account)
         {
             var global = await GetGlobalProxyAsync();
-            return ProxyResolver.Resolve(global, AccountProxySettings.FromStored(account.ProxyType, account.ProxyHost, account.ProxyPort));
+            var accountSettings = AccountProxySettings.FromStored(account.ProxyType, account.ProxyHost, account.ProxyPort);
+            var endpoint = ProxyResolver.Resolve(global, accountSettings);
+            if (endpoint.IsDirect)
+                return endpoint;
+            return accountSettings.Mode == AccountProxyMode.Override
+                ? await ProxyCredentials.ApplyAccountAsync(endpoint, account.Id)
+                : await ProxyCredentials.ApplyGlobalAsync(endpoint);
+        }
+
+        /// <summary>
+        /// 添加账号时的代理解析：账号还没有凭据记录，自定义代理的用户名/密码直接从表单传入；
+        /// 继承全局时仍从凭据存储读取全局代理认证。
+        /// </summary>
+        public static async Task<ProxyEndpoint> ResolveProxyForNewAccountAsync(AccountProxySettings accountSettings, ProxyCredentials? unsavedAccountCredentials)
+        {
+            var global = await GetGlobalProxyAsync();
+            var endpoint = ProxyResolver.Resolve(global, accountSettings);
+            if (endpoint.IsDirect)
+                return endpoint;
+            return accountSettings.Mode == AccountProxyMode.Override
+                ? ProxyCredentialService.Apply(endpoint, unsavedAccountCredentials)
+                : await ProxyCredentials.ApplyGlobalAsync(endpoint);
         }
 
         public static async Task<ProxySettings> GetGlobalProxyAsync()
@@ -69,14 +114,14 @@ namespace KeeprawMail.Services
         }
 
         /// <summary>
-        /// 重新授权现有 Gmail 账号：浏览器登录 → 校验邮箱一致 → 新 Token 写入原 AccountId。
+        /// 重新授权现有 OAuth 账号：浏览器登录 → 校验邮箱一致 → 新 Token 写入原 AccountId。
         /// 账号 ID、代理设置、本地邮件与草稿均保持不变。
         /// </summary>
-        public static async Task ReauthorizeGmailAsync(AccountProfile account, CancellationToken ct = default)
+        public static async Task ReauthorizeOAuthAsync(AccountProfile account, CancellationToken ct = default)
         {
-            OAuthCredentials.EnsureConfigured();
             var proxy = await ResolveProxyAsync(account);
-            await AccountReauthorizer.ReauthorizeAsync(Gmail, Tokens, account.Id, account.Email, proxy, ct);
+            var login = account.Provider == EmailProvider.Outlook ? (IInteractiveOAuthLogin)Microsoft : Gmail;
+            await AccountReauthorizer.ReauthorizeAsync(login, Tokens, account.Id, account.Email, proxy, ct);
         }
 
         /// <summary>IMAP / SMTP 统一认证入口。</summary>
@@ -88,7 +133,11 @@ namespace KeeprawMail.Services
                 if (!string.IsNullOrEmpty(account.RefreshToken) && !await Tokens.HasTokensAsync(account.Id, ct))
                 {
                     await Tokens.SaveAsync(account.Id,
-                        new OAuthTokenSet(account.RefreshToken!, account.OAuthToken, account.TokenExpiration), ct);
+                        new OAuthTokenSet(
+                            account.RefreshToken!,
+                            account.OAuthToken,
+                            account.TokenExpiration,
+                            account.Provider == EmailProvider.Outlook ? OAuthProviders.Microsoft : OAuthProviders.Google), ct);
                 }
             }
             else if (account.CredentialUnreadable)
@@ -98,13 +147,6 @@ namespace KeeprawMail.Services
             }
 
             await MailAuthenticator.AuthenticateAsync(client, Tokens, account.Id, account.Email, account.IsOAuth, account.Password, proxy, ct);
-        }
-
-        /// <summary>延迟创建 Gmail 客户端，避免未配置 Client ID 时启动即崩溃。</summary>
-        private sealed class LazyGmailRefresher : ITokenRefresher
-        {
-            public Task<TokenRefreshResult> RefreshAsync(string refreshToken, ProxyEndpoint proxy, CancellationToken cancellationToken)
-                => Gmail.RefreshAsync(refreshToken, proxy, cancellationToken);
         }
     }
 

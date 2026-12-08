@@ -53,11 +53,14 @@ public sealed class NetworkClientFactory : IDisposable
         else
         {
             handler.UseProxy = true;
-            handler.Proxy = new WebProxy(endpoint.ToProxyUri()!)
+            var webProxy = new WebProxy(endpoint.ToProxyUri()!)
             {
                 // 回环地址也走代理：用户显式配置了代理，就不做隐式绕过
                 BypassProxyOnLocal = false,
             };
+            if (!string.IsNullOrEmpty(endpoint.Username))
+                webProxy.Credentials = new NetworkCredential(endpoint.Username, endpoint.Password ?? string.Empty);
+            handler.Proxy = webProxy;
         }
 
         return handler;
@@ -70,10 +73,13 @@ public sealed class NetworkClientFactory : IDisposable
     public static IProxyClient? CreateMailProxyClient(ProxyEndpoint endpoint)
     {
         endpoint.Validate();
+        var credentials = string.IsNullOrEmpty(endpoint.Username)
+            ? null
+            : new NetworkCredential(endpoint.Username, endpoint.Password ?? string.Empty);
         return endpoint.Kind switch
         {
-            ProxyKind.Http => new HttpProxyClient(endpoint.Host, endpoint.Port),
-            ProxyKind.Socks5 => new Socks5Client(endpoint.Host, endpoint.Port),
+            ProxyKind.Http => credentials is null ? new HttpProxyClient(endpoint.Host, endpoint.Port) : new HttpProxyClient(endpoint.Host, endpoint.Port, credentials),
+            ProxyKind.Socks5 => credentials is null ? new Socks5Client(endpoint.Host, endpoint.Port) : new Socks5Client(endpoint.Host, endpoint.Port, credentials),
             _ => null,
         };
     }
