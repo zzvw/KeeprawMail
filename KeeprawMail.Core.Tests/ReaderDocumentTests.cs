@@ -151,10 +151,10 @@ public class ReaderDocumentTests : IDisposable
     public void RemoteImages_AreNotLoadableByDefault_AndCanBeAllowedExplicitly()
     {
         var body = "<html><body><p>hello</p><img src=\"https://tracker.example/pixel.gif\" srcset=\"https://tracker.example/x1.png 1x, https://tracker.example/x2.png 2x\"><img src=https://tracker.example/unquoted.gif><div style=\"background-image:url('https://tracker.example/bg.gif')\">x</div><img src='//tracker.example/protocol.gif'><svg><image href='https://tracker.example/svg.png'></image></svg></body></html>";
-        var blocked = ReaderDocument.Build("s", "n", "a", "d", body, true);
+        var blocked = ReaderDocument.Build("s", "n", "a", "d", body, true, actionToken: "TOKEN");
 
         Assert.Contains("已阻止远程图片", blocked);
-        Assert.Contains("keepraw-show-images:", blocked);
+        Assert.Contains("keepraw-show-images:TOKEN", blocked);
         Assert.Contains("img-src data:", blocked);
         Assert.DoesNotContain("https://tracker.example", blocked);
         Assert.DoesNotContain("srcset=", blocked);
@@ -247,15 +247,51 @@ public class ReaderDocumentTests : IDisposable
     }
 
     [Theory]
-    [InlineData("keepraw-attachment-open:2", 2, false)]
-    [InlineData("keepraw-attachment-save:3", 3, true)]
-    [InlineData("keepraw-attachment:1", 1, false)]
-    public void AttachmentLinks_ParseOpenAndSaveAs(string uri, int expectedIndex, bool expectedSaveAs)
+    [InlineData("keepraw-show-images:TOKEN", ReaderAction.ShowImages, -1)]
+    [InlineData("keepraw-show-images-always:TOKEN", ReaderAction.ShowImagesAlways, -1)]
+    [InlineData("keepraw-attachment-open:TOKEN-2", ReaderAction.OpenAttachment, 2)]
+    [InlineData("keepraw-attachment-save:TOKEN-3", ReaderAction.SaveAttachment, 3)]
+    public void InternalLinks_WithThisPagesToken_AreRecognised(string uri, ReaderAction expected, int expectedIndex)
     {
-        Assert.True(ReaderDocument.TryParseAttachmentLink(uri, out var index, out var saveAs));
+        Assert.Equal(expected, ReaderDocument.ParseAction(uri, "TOKEN", out var index));
         Assert.Equal(expectedIndex, index);
-        Assert.Equal(expectedSaveAs, saveAs);
-        Assert.False(ReaderDocument.TryParseAttachmentLink("https://example.test/keepraw-attachment-open:2", out _, out _));
+    }
+
+    [Theory]
+    [InlineData("keepraw-show-images:")]
+    [InlineData("keepraw-show-images-always:")]
+    [InlineData("keepraw-attachment-open:0")]
+    [InlineData("keepraw-attachment-save:0")]
+    [InlineData("keepraw-attachment:0")]
+    [InlineData("keepraw-show-images:OTHER")]
+    [InlineData("keepraw-attachment-open:OTHER-0")]
+    [InlineData("keepraw-attachment-open:TOKEN-")]
+    [InlineData("keepraw-attachment-open:TOKEN--1")]
+    [InlineData("https://example.test/keepraw-attachment-open:TOKEN-2")]
+    public void InternalLinks_ForgedByMailContent_AreIgnored(string uri)
+    {
+        Assert.Equal(ReaderAction.None, ReaderDocument.ParseAction(uri, "TOKEN", out var index));
+        Assert.Equal(-1, index);
+        Assert.Equal(ReaderAction.None, ReaderDocument.ParseAction(uri, "", out _));
+        Assert.Equal(ReaderAction.None, ReaderDocument.ParseAction(uri, null, out _));
+    }
+
+    [Fact]
+    public void Page_OnlyItsOwnLinksCarryTheToken()
+    {
+        var attachments = new[] { new LocalMailAttachment(0, "a.txt", "text/plain", 10) };
+        var token = ReaderDocument.NewActionToken();
+        var page = ReaderDocument.Build("s", "n", "a", "d", "<p>x</p><img src='https://tracker.example/p.gif'>", true, attachments, actionToken: token);
+
+        Assert.Equal(32, token.Length);
+        Assert.NotEqual(token, ReaderDocument.NewActionToken());
+        Assert.Contains($"keepraw-show-images:{token}'", page);
+        Assert.Contains($"keepraw-show-images-always:{token}'", page);
+        Assert.Contains($"keepraw-attachment-open:{token}-0'", page);
+        Assert.Contains($"keepraw-attachment-save:{token}-0'", page);
+
+        var withoutToken = ReaderDocument.Build("s", "n", "a", "d", "<p>x</p><img src='https://tracker.example/p.gif'>", true, attachments);
+        Assert.DoesNotContain("keepraw-", withoutToken);
     }
 
     [Fact]

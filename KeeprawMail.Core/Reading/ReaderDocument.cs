@@ -16,6 +16,9 @@ public sealed record BodyLoadResult(bool Success, string Content, string? Error)
     public static BodyLoadResult Fail(string error) => new(false, string.Empty, error);
 }
 
+/// <summary>阅读页内部链接代表的命令。</summary>
+public enum ReaderAction { None, ShowImages, ShowImagesAlways, OpenAttachment, SaveAttachment }
+
 /// <summary>
 /// 邮件阅读页面的生成（与 WebView2 无关，可在 CI 中测试）：
 ///  * 主题 / 发件人 / 日期等文本一律 HTML 编码；
@@ -78,15 +81,23 @@ public static partial class ReaderDocument
     }
 
     /// <summary>生成完整阅读页面。</summary>
-    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false)
+    /// <param name="actionToken">
+    /// 本次页面的随机口令（见 <see cref="NewActionToken"/>）。阅读页自己的“显示图片”“打开附件”链接都带着它；
+    /// 邮件正文猜不到这个口令，因此正文里伪造的同名链接不会被当成程序内部命令。为空时不生成这些链接。
+    /// </param>
+    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false, string? actionToken = null)
     {
+        var hasToken = !string.IsNullOrEmpty(actionToken);
         var htmlBody = isHtml ?? LooksLikeHtml(body);
         var content = htmlBody
             ? PrepareHtmlBody(body, inlineImages, allowRemoteImages)
             : $"<pre class='plain'>{Encode(body)}</pre>";
         var remoteBlocked = htmlBody && !allowRemoteImages && HasRemoteImageReferences(body);
+        var remoteLinks = hasToken
+            ? $"<a href='{ShowImagesPrefix}{actionToken}'>显示图片</a> <a href='{ShowImagesAlwaysPrefix}{actionToken}'>总是显示此发件人的图片</a>"
+            : string.Empty;
         var remoteNote = remoteBlocked
-            ? "    <div class='remote-images'><b>已阻止远程图片。</b> 发件人不能靠这封邮件的图片知道你打开了它。<a href='keepraw-show-images:'>显示图片</a> <a href='keepraw-show-images-always:'>总是显示此发件人的图片</a></div>\n"
+            ? $"    <div class='remote-images'><b>已阻止远程图片。</b> 发件人不能靠这封邮件的图片知道你打开了它。{remoteLinks}</div>\n"
             : string.Empty;
 
         return Page($@"
@@ -98,33 +109,52 @@ public static partial class ReaderDocument
 {remoteNote}    <div class='email-content'>
 {content}
     </div>
-{AttachmentList(attachments)}", allowRemoteImages ? ContentSecurityPolicyWithRemoteImages : ContentSecurityPolicy);
+{AttachmentList(attachments, hasToken ? actionToken : null)}", allowRemoteImages ? ContentSecurityPolicyWithRemoteImages : ContentSecurityPolicy);
     }
 
 
-    /// <summary>解析阅读页附件链接。打开和另存为使用不同 scheme，兼容旧版 keepraw-attachment: 作为打开。</summary>
-    public static bool TryParseAttachmentLink(string? uri, out int index, out bool saveAs)
+    private const string ShowImagesPrefix = "keepraw-show-images:";
+    private const string ShowImagesAlwaysPrefix = "keepraw-show-images-always:";
+    private const string AttachmentOpenPrefix = "keepraw-attachment-open:";
+    private const string AttachmentSavePrefix = "keepraw-attachment-save:";
+
+    /// <summary>每次生成阅读页面时取一个新的随机口令。</summary>
+    public static string NewActionToken() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
+    /// 判断一个链接是不是本次页面自己生成的内部命令：必须带着生成页面时的口令。
+    /// 邮件正文里写的 keepraw-* 链接没有口令，一律返回 None。
+    /// </summary>
+    public static ReaderAction ParseAction(string? uri, string? actionToken, out int attachmentIndex)
+    {
+        attachmentIndex = -1;
+        if (string.IsNullOrEmpty(uri) || string.IsNullOrEmpty(actionToken)) return ReaderAction.None;
+        if (uri == ShowImagesPrefix + actionToken) return ReaderAction.ShowImages;
+        if (uri == ShowImagesAlwaysPrefix + actionToken) return ReaderAction.ShowImagesAlways;
+        if (TryParseAttachment(uri, AttachmentOpenPrefix + actionToken + "-", out attachmentIndex)) return ReaderAction.OpenAttachment;
+        if (TryParseAttachment(uri, AttachmentSavePrefix + actionToken + "-", out attachmentIndex)) return ReaderAction.SaveAttachment;
+        return ReaderAction.None;
+    }
+
+    private static bool TryParseAttachment(string uri, string prefix, out int index)
     {
         index = -1;
-        saveAs = false;
-        if (string.IsNullOrEmpty(uri)) return false;
-        const string openPrefix = "keepraw-attachment-open:";
-        const string savePrefix = "keepraw-attachment-save:";
-        const string legacyPrefix = "keepraw-attachment:";
-        string? number = null;
-        if (uri.StartsWith(openPrefix, StringComparison.Ordinal)) number = uri[openPrefix.Length..];
-        else if (uri.StartsWith(savePrefix, StringComparison.Ordinal)) { number = uri[savePrefix.Length..]; saveAs = true; }
-        else if (uri.StartsWith(legacyPrefix, StringComparison.Ordinal)) number = uri[legacyPrefix.Length..];
-        return number != null && int.TryParse(number, out index);
+        if (!uri.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (int.TryParse(uri.AsSpan(prefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out index)) return true;
+        index = -1;
+        return false;
     }
 
-    private static string AttachmentList(IReadOnlyList<LocalMailAttachment>? attachments)
+    private static string AttachmentList(IReadOnlyList<LocalMailAttachment>? attachments, string? actionToken)
     {
         if (attachments == null || attachments.Count == 0) return string.Empty;
         var items = string.Join("", attachments.Select(a =>
         {
             var size = a.EncodedSize > 0 ? $" ({Math.Max(1, a.EncodedSize / 1024)} KB)" : "";
-            return $"<li>{Encode(a.FileName)}{Encode(size)} <a href='keepraw-attachment-open:{a.Index}'>打开</a> <a href='keepraw-attachment-save:{a.Index}'>另存为</a></li>";
+            var links = actionToken == null
+                ? string.Empty
+                : $" <a href='{AttachmentOpenPrefix}{actionToken}-{a.Index}'>打开</a> <a href='{AttachmentSavePrefix}{actionToken}-{a.Index}'>另存为</a>";
+            return $"<li>{Encode(a.FileName)}{Encode(size)}{links}</li>";
         }));
         return $"    <div class='attachments'><p><b>Attachments</b></p><ul>{items}</ul></div>";
     }
