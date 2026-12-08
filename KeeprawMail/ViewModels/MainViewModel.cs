@@ -33,6 +33,7 @@ namespace KeeprawMail.ViewModels
             // 列表增删（含删除命令）后刷新搜索空状态 / “加载更多”的可见性
             Emails.CollectionChanged += (_, _) =>
             {
+                OnPropertyChanged(nameof(ListEmptyVisibility));
                 if (_listMode != ListMode.Inbox && !_searchRunning) RaiseSearchUiChanged();
             };
             
@@ -282,7 +283,7 @@ namespace KeeprawMail.ViewModels
             {
                 // 重新读取 Windows 系统时区：用户切换时区后，刷新列表即按新时区显示时间
                 Core.Formatting.MailDateFormatter.RefreshSystemTimeZone();
-                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, 0, ct, _currentScope), ct));
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, 0, ct, _currentScope, _listFilter), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
 
@@ -373,10 +374,48 @@ namespace KeeprawMail.ViewModels
                 }
             }
 
-            if (display.SequenceEqual(Emails)) return;
-            Emails.Clear();
-            foreach (var email in display) Emails.Add(email);
+            if (!display.SequenceEqual(Emails))
+            {
+                Emails.Clear();
+                foreach (var email in display) Emails.Add(email);
+            }
+            UpdateGroupHeaders();
         }
+
+        /// <summary>每个日期分组的第一封邮件带上分组标题（今天 / 昨天 / …）；搜索结果不分组。</summary>
+        private void UpdateGroupHeaders()
+        {
+            var previous = string.Empty;
+            foreach (var email in Emails)
+            {
+                var group = _listMode == ListMode.Inbox
+                    ? Core.Formatting.MailDateFormatter.System.FormatGroup(email.Date)
+                    : string.Empty;
+                email.GroupHeader = group == previous ? string.Empty : group;
+                previous = group;
+            }
+        }
+
+        private Core.Storage.MailListFilter _listFilter = Core.Storage.MailListFilter.All;
+
+        /// <summary>列表顶部的筛选（全部 / 未读 / 星标 / 有附件）：在当前文件夹范围内重新读取第一页。</summary>
+        public async Task SetListFilterAsync(Core.Storage.MailListFilter filter)
+        {
+            if (_listFilter == filter) return;
+            _listFilter = filter;
+            if (_listMode != ListMode.Inbox) return;
+            _listLoads.Invalidate();
+            await LoadInboxAsync(updateStatus: true);
+        }
+
+        /// <summary>没在搜索、当前文件夹（或筛选结果）里一封邮件都没有时的提示。</summary>
+        public Microsoft.UI.Xaml.Visibility ListEmptyVisibility =>
+            _listMode == ListMode.Inbox && Emails.Count == 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+        public string ListEmptyText => _listFilter == Core.Storage.MailListFilter.All ? "这里还没有邮件" : "没有符合筛选条件的邮件";
+
+        public Microsoft.UI.Xaml.Visibility ListFilterVisibility =>
+            _listMode == ListMode.Inbox ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
         /// <summary>“账号邮箱 · 文件夹”；账号已不存在时显示账号 ID。</summary>
         private string LocationLabelFor(EmailMessage email)
@@ -919,7 +958,7 @@ namespace KeeprawMail.ViewModels
             try
             {
                 var offset = _listItems.Count;
-                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct, _currentScope), ct));
+                var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct, _currentScope, _listFilter), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
                 var (items, total) = result.Value;
@@ -996,6 +1035,9 @@ namespace KeeprawMail.ViewModels
             OnPropertyChanged(nameof(SearchEmptyText));
             OnPropertyChanged(nameof(LoadMoreVisibility));
             OnPropertyChanged(nameof(SearchProgressVisibility));
+            OnPropertyChanged(nameof(ListEmptyVisibility));
+            OnPropertyChanged(nameof(ListEmptyText));
+            OnPropertyChanged(nameof(ListFilterVisibility));
         }
 
         partial void OnSearchOnlyCurrentFolderChanged(bool value)
@@ -1246,6 +1288,7 @@ namespace KeeprawMail.ViewModels
             if (removesFromList)
             {
                 foreach (var item in executable) Emails.Remove(item.Email);
+                UpdateGroupHeaders();
             }
 
             Core.Operations.MailOperationResult result;

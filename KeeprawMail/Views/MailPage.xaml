@@ -219,6 +219,18 @@
                                      Command="{x:Bind ViewModel.ClearSearchCommand}"/>
                 </Grid>
 
+                <!-- 筛选：在当前文件夹里只看未读 / 星标 / 有附件；搜索时隐藏 -->
+                <SelectorBar Grid.Row="0"
+                             x:Name="ListFilterBar"
+                             Margin="4,2,0,0"
+                             Visibility="{x:Bind ViewModel.ListFilterVisibility, Mode=OneWay}"
+                             SelectionChanged="ListFilterBar_SelectionChanged">
+                    <SelectorBarItem Text="全部" Tag="All" IsSelected="True"/>
+                    <SelectorBarItem Text="未读" Tag="Unread"/>
+                    <SelectorBarItem Text="星标" Tag="Starred"/>
+                    <SelectorBarItem Text="有附件" Tag="HasAttachment"/>
+                </SelectorBar>
+
                 <ListView Grid.Row="1"
                           x:Name="EmailListView"
                           SelectionMode="Extended"
@@ -226,83 +238,114 @@
                           SelectionChanged="EmailListView_SelectionChanged">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="models:EmailMessage">
-                            <Grid Padding="12,8" ColumnSpacing="12">
+                            <Grid Padding="4,0,8,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>  <!-- 日期分组标题：只有每组第一封显示 -->
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{x:Bind GroupHeader, Mode=OneWay}"
+                                           Visibility="{x:Bind GroupHeaderVisibility, Mode=OneWay}"
+                                           Margin="8,10,0,2"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <Grid Grid.Row="1" Padding="0,9" ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>  <!-- Unread indicator -->
-                                    <ColumnDefinition Width="*"/>     <!-- Content -->
-                                    <ColumnDefinition Width="Auto"/>  <!-- Time -->
+                                    <ColumnDefinition Width="8"/>     <!-- 未读圆点 -->
+                                    <ColumnDefinition Width="Auto"/>  <!-- 头像 -->
+                                    <ColumnDefinition Width="*"/>     <!-- 内容 -->
                                 </Grid.ColumnDefinitions>
 
-                                <!-- 未读指示器 -->
                                 <Ellipse Grid.Column="0"
                                          Width="8"
                                          Height="8"
-                                         Fill="{ThemeResource SystemAccentColor}"
+                                         Fill="{ThemeResource AccentFillColorDefaultBrush}"
                                          VerticalAlignment="Top"
-                                         Margin="0,6,0,0"
+                                         Margin="0,12,0,0"
                                          Visibility="{x:Bind UnreadIndicatorVisibility, Mode=OneWay}"/>
 
-                                <!-- 邮件内容 -->
-                                <StackPanel Grid.Column="1" Spacing="2">
+                                <!-- 头像：发件人名字的第一个字，底色按发件人地址固定；不联网取头像 -->
+                                <Grid Grid.Column="1" Width="32" Height="32" VerticalAlignment="Top">
+                                    <Ellipse Fill="{x:Bind AvatarBackground}"/>
+                                    <TextBlock Text="{x:Bind AvatarInitial}"
+                                               Foreground="White"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <StackPanel Grid.Column="2" Spacing="1">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind SenderName}"
+                                                   FontWeight="{x:Bind SubjectFontWeight, Mode=OneWay}"
+                                                   FontSize="14"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1"/>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind DisplayDate}"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   ToolTipService.ToolTip="{x:Bind FullDateTooltip}"/>
+                                    </Grid>
+
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-
-                                        <!-- 发件人 -->
-                                        <TextBlock Text="{x:Bind SenderName}"
+                                        <TextBlock Text="{x:Bind Subject}"
                                                    FontWeight="{x:Bind SubjectFontWeight, Mode=OneWay}"
-                                                   FontSize="14"
+                                                   FontSize="13"
+                                                   VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxLines="1"/>
-
                                         <!-- 附件标记：本地完整 .eml 中有附件时显示 -->
                                         <FontIcon Grid.Column="1"
                                                   Glyph="&#xE723;"
-                                                  FontSize="13"
+                                                  FontSize="12"
                                                   VerticalAlignment="Center"
-                                                  Margin="0,0,6,0"
-                                                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                  Margin="6,0,2,0"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                   Visibility="{x:Bind AttachmentVisibility, Mode=OneWay}"
                                                   ToolTipService.ToolTip="有附件"/>
-
-                                        <!-- 星标按钮 -->
                                         <Button Grid.Column="2"
                                                 Background="Transparent"
                                                 BorderThickness="0"
-                                                Padding="4"
+                                                Padding="3"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                ToolTipService.ToolTip="星标"
                                                 Click="StarButton_Click">
                                             <FontIcon Glyph="{x:Bind StarGlyph, Mode=OneWay}"
                                                       Foreground="{x:Bind StarForeground, Mode=OneWay}"
-                                                      FontSize="16"/>
+                                                      FontSize="13"/>
                                         </Button>
                                     </Grid>
-
-                                    <!-- 主题 -->
-                                    <TextBlock Text="{x:Bind Subject}"
-                                               FontSize="13"
-                                               TextTrimming="CharacterEllipsis"
-                                               MaxLines="1"/>
 
                                     <!-- 搜索结果：所属账号 · 文件夹（首页统一收件箱不显示） -->
                                     <TextBlock Text="{x:Bind LocationLabel, Mode=OneWay}"
                                                Visibility="{x:Bind LocationVisibility, Mode=OneWay}"
                                                FontSize="11"
-                                               Foreground="{ThemeResource SystemControlForegroundAccentBrush}"
+                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1"/>
 
-                                    <!-- 摘要：纯文本 TextBlock（不是 WebView2），最多 3 行，超出显示省略号；未就绪时显示预览状态提示 -->
+                                    <!-- 摘要：纯文本 TextBlock（不是 WebView2），固定 1 行，超出显示省略号；未就绪时显示预览状态提示 -->
                                     <TextBlock Text="{x:Bind SnippetDisplay, Mode=OneWay}"
                                                local:TextHighlighting.Ranges="{x:Bind SearchHighlights, Mode=OneWay}"
                                                Opacity="{x:Bind SnippetOpacity, Mode=OneWay}"
                                                FontSize="12"
-                                               Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                TextTrimming="CharacterEllipsis"
-                                               MaxLines="3"
-                                               TextWrapping="Wrap"
+                                               MaxLines="1"
+                                               TextWrapping="NoWrap"
                                                IsTextSelectionEnabled="False"/>
 
                                     <!-- 会话：默认折叠为一行；展开后每一封成员都可单独打开 -->
@@ -346,18 +389,19 @@
                                     </ItemsControl>
                                 </StackPanel>
 
-                                <!-- 时间戳 -->
-                                <TextBlock Grid.Column="2"
-                                           Text="{x:Bind DisplayDate}"
-                                           FontSize="11"
-                                           Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                           VerticalAlignment="Top"
-                                           Margin="0,4,0,0"
-                                           ToolTipService.ToolTip="{x:Bind FullDateTooltip}"/>
+                                </Grid>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <TextBlock Grid.Row="1"
+                           Text="{x:Bind ViewModel.ListEmptyText, Mode=OneWay}"
+                           Visibility="{x:Bind ViewModel.ListEmptyVisibility, Mode=OneWay}"
+                           Margin="24,48,24,24"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Top"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
 
                 <!-- 搜索空状态：没有匹配结果时明确提示，不保留旧结果 -->
                 <TextBlock Grid.Row="1"
