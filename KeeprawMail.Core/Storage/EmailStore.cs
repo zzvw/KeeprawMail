@@ -639,6 +639,31 @@ public sealed partial class EmailStore
         return await ReadAsync(cmd, ct).ConfigureAwait(false);
     }
 
+    /// <summary>按邮件 Id 读取本地行；自动收信通知与点击通知打开邮件共用，不访问服务器。</summary>
+    public async Task<List<StoredEmail>> GetByIdsAsync(IReadOnlyList<string> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0) return new List<StoredEmail>();
+        using var c = new SqliteConnection(_connectionString);
+        await c.OpenAsync(ct).ConfigureAwait(false);
+        var result = new List<StoredEmail>(ids.Count);
+        const int batchSize = 500; // 避免老版本 SQLite 的变量数量上限；通知点击只取一封，离线很久后的批量通知才需要分批
+        for (var offset = 0; offset < ids.Count; offset += batchSize)
+        {
+            using var cmd = c.CreateCommand();
+            var count = Math.Min(batchSize, ids.Count - offset);
+            var names = new List<string>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var name = "$I" + i;
+                names.Add(name);
+                cmd.Parameters.AddWithValue(name, ids[offset + i]);
+            }
+            cmd.CommandText = $"SELECT {Columns} FROM Emails WHERE Id IN ({string.Join(",", names)})";
+            result.AddRange(await ReadAsync(cmd, ct).ConfigureAwait(false));
+        }
+        return result;
+    }
+
     /// <summary>FTS5 全文搜索，返回匹配的邮件 ID。</summary>
     public async Task<List<string>> SearchIdsAsync(string query, CancellationToken ct = default)
     {

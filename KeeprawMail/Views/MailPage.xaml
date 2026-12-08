@@ -386,12 +386,19 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                            FontSize="12"
                            VerticalAlignment="Center"
                            Foreground="{ThemeResource SystemControlForegroundBaseHighBrush}"/>
-                <StackPanel Grid.Column="1"
+                <TextBlock Grid.Column="1"
+                           Text="{x:Bind ViewModel.AutoReceiveStatusText, Mode=OneWay}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource SystemControlForegroundBaseMediumHighBrush}"
+                           Visibility="{x:Bind ViewModel.AutoReceiveStatusVisibility, Mode=OneWay}"/>
+                <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             Spacing="6"
                             Visibility="{x:Bind ViewModel.OutboxStatusVisibility, Mode=OneWay}">
@@ -400,7 +407,7 @@
                                VerticalAlignment="Center"/>
                     <Button Content="查看 / 重试" Padding="8,2" FontSize="12" Click="OutboxButton_Click"/>
                 </StackPanel>
-                <StackPanel Grid.Column="2"
+                <StackPanel Grid.Column="3"
                             Orientation="Horizontal"
                             Spacing="6"
                             Visibility="{x:Bind ViewModel.DownloadProgressVisibility, Mode=OneWay}">

@@ -277,6 +277,13 @@ namespace KeeprawMail.Data
             return (page.Items.Select(ToModel).ToList(), page.Total);
         }
 
+        /// <summary>按本地邮件 Id 读取一封邮件；通知点击打开邮件时使用，不连接服务器。</summary>
+        public async Task<Models.EmailMessage?> GetEmailByIdAsync(string emailId, System.Threading.CancellationToken cancellationToken = default)
+        {
+            var rows = await CreateEmailStore().GetByIdsAsync(new[] { emailId }, cancellationToken);
+            return rows.Count == 0 ? null : ToModel(rows[0]);
+        }
+
         /// <summary>文件夹面板数据：数据库中的服务器文件夹目录与各文件夹未读数。</summary>
         public async Task<(System.Collections.Generic.List<Core.Storage.StoredMailbox> Mailboxes, System.Collections.Generic.Dictionary<string, int> UnreadCounts)> GetFolderPanelDataAsync(System.Threading.CancellationToken cancellationToken = default)
         {
