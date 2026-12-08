@@ -94,6 +94,25 @@ namespace KeeprawMail
                     // 主题应用失败不应该阻止应用启动，所以只记录警告
                 }
             }
+            catch (KeeprawMail.Core.Storage.UnsupportedDatabaseException ex)
+            {
+                // 数据库不是本版本的结构：不进主界面，用一个原生窗口把原因和数据目录告诉用户。
+                m_window = new Window
+                {
+                    Title = "KeeprawMail 无法启动",
+                    Content = new ScrollViewer
+                    {
+                        Content = new TextBlock
+                        {
+                            Text = ex.Message + Environment.NewLine + Environment.NewLine + "数据目录：" + Data.AppPaths.Root,
+                            TextWrapping = TextWrapping.Wrap,
+                            IsTextSelectionEnabled = true,
+                            Margin = new Thickness(24),
+                        },
+                    },
+                };
+                m_window.Activate();
+            }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"❌ 启动失败: {ex.GetType().Name}");

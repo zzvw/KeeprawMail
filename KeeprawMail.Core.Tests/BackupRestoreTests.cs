@@ -205,7 +205,7 @@ public sealed class BackupRestoreTests
     {
         using var source = await new SyncTestDb().WithAccountsAsync(AccountId);
         const string plaintext = "UNITTEST_SECRET_8f29c7adbc3942d0b998";
-        await source.ExecAsync($"UPDATE Accounts SET Password = '{plaintext}' WHERE Id = '{AccountId}'");
+        source.Credentials.Data[CredentialKeys.Password(AccountId)] = plaintext;
         var zip = Path.Combine(source.Root, "plain.zip");
         await new MailBackupService(source.Cs, source.RawStore, source.RepoSecrets()).ExportAsync(zip);
         using var archive = ZipFile.OpenRead(zip);

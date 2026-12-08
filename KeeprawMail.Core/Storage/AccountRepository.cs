@@ -24,12 +24,11 @@ public sealed class AccountRecord
     public string ProxyHost { get; set; } = string.Empty;
     public int ProxyPort { get; set; }
     public string AuthType { get; set; } = AccountAuthTypes.Password;
-    public int CredentialVersion { get; set; }
 
     /// <summary>密码/授权码（内存）。</summary>
     public string Password { get; set; } = string.Empty;
 
-    /// <summary>待保存的 OAuth Token（登录后，或旧版明文行读出后）。保存后清空。</summary>
+    /// <summary>待保存的 OAuth Token（登录后）。保存后清空。</summary>
     public OAuthTokenSet? PendingOAuthTokens { get; set; }
 
     /// <summary>读取时密码无法解密（如换了 Windows 用户）。</summary>
@@ -41,23 +40,23 @@ public sealed class AccountRecord
 /// </summary>
 public sealed class AccountRepository
 {
-    /// <summary>Accounts 表的建表语句（与历史版本一致；新增列由迁移补齐）。</summary>
+    /// <summary>Accounts 表的建表语句。没有任何存放密码或 Token 的列。</summary>
     public const string CreateTableSql = @"
         CREATE TABLE IF NOT EXISTS Accounts (
             Id TEXT PRIMARY KEY,
             Email TEXT NOT NULL,
+            DisplayName TEXT,
+            Signature TEXT,
             Provider INTEGER,
             ImapServer TEXT,
             ImapPort INTEGER,
             SmtpServer TEXT,
             SmtpPort INTEGER,
-            Password TEXT,
-            OAuthToken TEXT,
-            RefreshToken TEXT,
             TokenExpiration TEXT,
             ProxyType TEXT,
             ProxyHost TEXT,
-            ProxyPort INTEGER
+            ProxyPort INTEGER,
+            AuthType TEXT NOT NULL DEFAULT 'PASSWORD'
         );";
 
     private readonly string _connectionString;
@@ -69,22 +68,16 @@ public sealed class AccountRepository
         _secrets = secrets;
     }
 
-    /// <summary>建表并补齐 CredentialVersion / AuthType 列（幂等）。</summary>
+    /// <summary>空库建表；结构版本不对的库抛 <see cref="UnsupportedDatabaseException"/>。</summary>
     public async Task EnsureSchemaAsync(CancellationToken ct = default)
     {
         using var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
-        using (var cmd = c.CreateCommand())
-        {
-            cmd.CommandText = CreateTableSql;
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        await AccountCredentialMigrator.EnsureSchemaAsync(c, ct).ConfigureAwait(false);
         await MailStoreSchema.EnsureAsync(c, ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 保存账号：先写凭据（只写非空项，编辑代理等操作不会误删凭据），再写数据库行（敏感列始终为空）。
+    /// 保存账号：先写凭据到安全存储（只写非空项，编辑代理等操作不会误删凭据），再写数据库行。
     /// </summary>
     public async Task SaveAsync(AccountRecord account, CancellationToken ct = default)
     {
@@ -102,15 +95,15 @@ public sealed class AccountRepository
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"
-            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
-            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
+            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, AuthType)
+            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $AuthType)
             ON CONFLICT(Id) DO UPDATE SET
                 Email = excluded.Email, DisplayName = excluded.DisplayName, Signature = excluded.Signature, Provider = excluded.Provider,
                 ImapServer = excluded.ImapServer, ImapPort = excluded.ImapPort,
                 SmtpServer = excluded.SmtpServer, SmtpPort = excluded.SmtpPort,
-                Password = '', OAuthToken = '', RefreshToken = '', TokenExpiration = excluded.TokenExpiration,
+                TokenExpiration = excluded.TokenExpiration,
                 ProxyType = excluded.ProxyType, ProxyHost = excluded.ProxyHost, ProxyPort = excluded.ProxyPort,
-                CredentialVersion = excluded.CredentialVersion, AuthType = excluded.AuthType";
+                AuthType = excluded.AuthType";
         // 注意：不用 INSERT OR REPLACE。REPLACE 会先删除旧行，若将来给 Emails 外键加 ON DELETE CASCADE，
         // 编辑账号（改代理等）就会把该账号的本地邮件全部清空。UPSERT 原地更新，不触发删除。
         cmd.Parameters.AddWithValue("$Id", account.Id);
@@ -126,16 +119,12 @@ public sealed class AccountRepository
         cmd.Parameters.AddWithValue("$ProxyType", account.ProxyType);
         cmd.Parameters.AddWithValue("$ProxyHost", account.ProxyHost);
         cmd.Parameters.AddWithValue("$ProxyPort", account.ProxyPort);
-        cmd.Parameters.AddWithValue("$CredentialVersion", AccountCredentialMigrator.SecureVersion);
         cmd.Parameters.AddWithValue("$AuthType", account.AuthType);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        account.CredentialVersion = AccountCredentialMigrator.SecureVersion;
     }
 
     /// <summary>
-    /// 读取全部账号。
-    /// 版本 1：密码从安全存储读取；OAuth Token 不加载（运行时由 TokenManager 提供）。
-    /// 版本 0：迁移尚未成功的旧账号，用明文列兜底，并放入 PendingOAuthTokens 以便下次保存时迁走。
+    /// 读取全部账号。密码从安全存储读取；OAuth Token 不加载（运行时由 TokenManager 提供）。
     /// </summary>
     public async Task<List<AccountRecord>> GetAllAsync(CancellationToken ct = default)
     {
@@ -146,23 +135,12 @@ public sealed class AccountRepository
             using var cmd = c.CreateCommand();
             cmd.CommandText = @"
                 SELECT Id, Email, IFNULL(DisplayName, ''), IFNULL(Signature, ''), Provider, ImapServer, ImapPort, SmtpServer, SmtpPort,
-                       Password, OAuthToken, RefreshToken, TokenExpiration,
-                       ProxyType, ProxyHost, ProxyPort,
-                       IFNULL(CredentialVersion, 0), AuthType
+                       ProxyType, ProxyHost, ProxyPort, AuthType
                 FROM Accounts";
             using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                var version = r.GetInt32(16);
-                var legacyPassword = r.IsDBNull(9) ? "" : r.GetString(9);
-                var legacyAccess = r.IsDBNull(10) ? "" : r.GetString(10);
-                var legacyRefresh = r.IsDBNull(11) ? "" : r.GetString(11);
-                var storedAuth = r.IsDBNull(17) ? "" : r.GetString(17);
-                var authType = storedAuth.Length > 0
-                    ? storedAuth
-                    : (legacyRefresh.Length > 0 || legacyAccess.Length > 0 ? AccountAuthTypes.OAuth2 : AccountAuthTypes.Password);
-
-                var account = new AccountRecord
+                results.Add(new AccountRecord
                 {
                     Id = r.GetString(0),
                     Email = r.GetString(1),
@@ -173,30 +151,17 @@ public sealed class AccountRepository
                     ImapPort = r.IsDBNull(6) ? 993 : r.GetInt32(6),
                     SmtpServer = r.IsDBNull(7) ? "" : r.GetString(7),
                     SmtpPort = r.IsDBNull(8) ? 465 : r.GetInt32(8),
-                    ProxyType = r.IsDBNull(13) ? "GLOBAL" : r.GetString(13),
-                    ProxyHost = r.IsDBNull(14) ? "" : r.GetString(14),
-                    ProxyPort = r.IsDBNull(15) ? 0 : r.GetInt32(15),
-                    CredentialVersion = version,
-                    AuthType = authType,
-                };
-
-                if (version == AccountCredentialMigrator.LegacyVersion)
-                {
-                    account.Password = legacyPassword;
-                    if (legacyRefresh.Length > 0 || legacyAccess.Length > 0)
-                    {
-                        var exp = r.IsDBNull(12) || !DateTimeOffset.TryParse(r.GetString(12), out var e) ? DateTimeOffset.MinValue : e;
-                        account.PendingOAuthTokens = new OAuthTokenSet(legacyRefresh, legacyAccess.Length > 0 ? legacyAccess : null, exp);
-                    }
-                }
-
-                results.Add(account);
+                    ProxyType = r.IsDBNull(9) ? "GLOBAL" : r.GetString(9),
+                    ProxyHost = r.IsDBNull(10) ? "" : r.GetString(10),
+                    ProxyPort = r.IsDBNull(11) ? 0 : r.GetInt32(11),
+                    AuthType = r.GetString(12),
+                });
             }
         }
 
         foreach (var a in results)
         {
-            if (a.CredentialVersion != AccountCredentialMigrator.SecureVersion || a.AuthType == AccountAuthTypes.OAuth2)
+            if (a.AuthType == AccountAuthTypes.OAuth2)
                 continue;
             try
             {
@@ -437,4 +402,10 @@ public static class CleanupKinds
 public sealed record AccountDeletionResult(int EmailsDeleted, bool CredentialsDeleted, int FilesDeleted, IReadOnlyList<string> PendingCleanup)
 {
     public bool FullyCleaned => CredentialsDeleted && PendingCleanup.Count == 0;
+}
+
+public static class AccountAuthTypes
+{
+    public const string Password = "PASSWORD";
+    public const string OAuth2 = "OAUTH2";
 }

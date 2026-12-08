@@ -69,131 +69,98 @@ public class ProtectedFileCredentialStoreTests : IDisposable
     }
 }
 
-public class AccountCredentialMigratorTests : IDisposable
+public class SchemaVersionTests : IDisposable
 {
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), "krm-db-" + Guid.NewGuid().ToString("N") + ".db");
     private string Cs => $"Data Source={_dbPath};Pooling=False";
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        try { File.Delete(_dbPath); } catch { }
+        if (File.Exists(_dbPath)) File.Delete(_dbPath);
     }
 
-    /// <summary>按旧版本（本 PR 之前）的表结构建库，并写入明文凭据。</summary>
-    private void CreateLegacyDb()
+    private void Exec(string sql)
     {
         using var c = new SqliteConnection(Cs);
         c.Open();
-        var cmd = c.CreateCommand();
-        cmd.CommandText = @"
-            CREATE TABLE Accounts (
-                Id TEXT PRIMARY KEY, Email TEXT NOT NULL, Provider INTEGER, ImapServer TEXT, ImapPort INTEGER,
-                SmtpServer TEXT, SmtpPort INTEGER, Password TEXT, OAuthToken TEXT, RefreshToken TEXT,
-                TokenExpiration TEXT, ProxyType TEXT, ProxyHost TEXT, ProxyPort INTEGER);
-            INSERT INTO Accounts VALUES ('pw-1','qq@example.test',3,'imap.qq.com',993,'smtp.qq.com',465,'LEGACY-PASSWORD-123','','', '0001-01-01T00:00:00.0000000+00:00','NONE','',0);
-            INSERT INTO Accounts VALUES ('oa-1','g@example.test',1,'imap.gmail.com',993,'smtp.gmail.com',587,'','LEGACY-ACCESS-456','LEGACY-REFRESH-789','2026-10-19T12:00:00.0000000+00:00','SOCKS5','127.0.0.1',1080);";
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
         cmd.ExecuteNonQuery();
     }
 
-    private List<(string Id, string Email, string Pw, string At, string Rt, long Ver, string? Auth, string Proxy)> Rows()
+    private List<string> AccountColumns()
     {
         using var c = new SqliteConnection(Cs);
         c.Open();
-        var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT Id, Email, IFNULL(Password,''), IFNULL(OAuthToken,''), IFNULL(RefreshToken,''), IFNULL(CredentialVersion,0), AuthType, ProxyType FROM Accounts ORDER BY Id";
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "PRAGMA table_info(Accounts)";
         using var r = cmd.ExecuteReader();
-        var list = new List<(string, string, string, string, string, long, string?, string)>();
-        while (r.Read())
-            list.Add((r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt64(5), r.IsDBNull(6) ? null : r.GetString(6), r.GetString(7)));
+        var list = new List<string>();
+        while (r.Read()) list.Add(r.GetString(1));
         return list;
     }
 
-    [Fact]
-    public async Task Migrate_KeepsAllAccounts_MovesSecrets_ClearsPlaintext()
+    private async Task EnsureAsync()
     {
-        CreateLegacyDb();
+        using var c = new SqliteConnection(Cs);
+        await c.OpenAsync();
+        await MailStoreSchema.EnsureAsync(c);
+    }
+
+    [Fact]
+    public async Task EmptyDatabase_IsCreatedAtCurrentVersion_WithoutCredentialColumns()
+    {
+        await EnsureAsync();
+        await EnsureAsync(); // 再次打开当前版本的库：原样使用
+
+        using (var c = new SqliteConnection(Cs))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version";
+            Assert.Equal(14L, (long)cmd.ExecuteScalar()!);
+        }
+        Assert.Equal(14, MailStoreSchema.SchemaVersion);
+
+        var columns = AccountColumns();
+        Assert.Contains("AuthType", columns);
+        Assert.DoesNotContain("Password", columns);
+        Assert.DoesNotContain("OAuthToken", columns);
+        Assert.DoesNotContain("RefreshToken", columns);
+        Assert.DoesNotContain("CredentialVersion", columns);
+    }
+
+    [Theory]
+    [InlineData(0)]   // 最早的库：没有写过结构版本
+    [InlineData(2)]
+    [InlineData(13)]  // 上一个版本
+    [InlineData(15)]  // 更新版本建的库
+    public async Task OtherVersions_AreRejected_AndFileIsNotTouched(int version)
+    {
+        Exec($@"
+            CREATE TABLE Accounts (Id TEXT PRIMARY KEY, Email TEXT NOT NULL, Password TEXT, OAuthToken TEXT, RefreshToken TEXT);
+            INSERT INTO Accounts VALUES ('a1', 'old@example.test', 'OLD-PLAINTEXT', '', '');
+            CREATE TABLE Emails (Id TEXT PRIMARY KEY, Subject TEXT);
+            INSERT INTO Emails VALUES ('e1', '旧邮件');
+            PRAGMA user_version = {version};");
+        var before = File.ReadAllBytes(_dbPath);
+
+        var ex = await Assert.ThrowsAsync<UnsupportedDatabaseException>(EnsureAsync);
+        Assert.Equal(version, ex.FoundVersion);
+        Assert.Contains("14", ex.Message);
+        Assert.DoesNotContain("OLD-PLAINTEXT", ex.Message);
+
         var store = new InMemoryCredentialStore();
-        var result = await new AccountCredentialMigrator(Cs, store).MigrateAsync();
+        var repo = new AccountRepository(Cs, new AccountSecretsService(store, new ThrowingRefresher()));
+        await Assert.ThrowsAsync<UnsupportedDatabaseException>(() => repo.EnsureSchemaAsync());
 
-        Assert.Equal(2, result.Migrated);
-        Assert.Empty(result.FailedAccountIds);
-
-        var rows = Rows();
-        Assert.Equal(2, rows.Count);
-        Assert.All(rows, r => { Assert.Equal("", r.Pw); Assert.Equal("", r.At); Assert.Equal("", r.Rt); Assert.Equal(1, r.Ver); });
-        Assert.Equal("OAUTH2", rows.Single(r => r.Id == "oa-1").Auth);
-        Assert.Equal("PASSWORD", rows.Single(r => r.Id == "pw-1").Auth);
-        Assert.Equal("SOCKS5", rows.Single(r => r.Id == "oa-1").Proxy); // 其它字段不动
-
-        Assert.Equal("LEGACY-PASSWORD-123", store.Data[CredentialKeys.Password("pw-1")]);
-        var tokens = OAuthTokenSet.Deserialize(store.Data[CredentialKeys.OAuthTokens("oa-1")]);
-        Assert.Equal("LEGACY-REFRESH-789", tokens.RefreshToken);
-        Assert.Equal("LEGACY-ACCESS-456", tokens.AccessToken);
-
-        // VACUUM 之后数据库文件里不应再残留明文
-        SqliteConnection.ClearAllPools();
-        var raw = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(_dbPath));
-        Assert.DoesNotContain("LEGACY-PASSWORD-123", raw);
-        Assert.DoesNotContain("LEGACY-REFRESH-789", raw);
-        Assert.DoesNotContain("LEGACY-ACCESS-456", raw);
+        Assert.Equal(before, File.ReadAllBytes(_dbPath));
+        Assert.Empty(store.Data);
     }
 
-    [Fact]
-    public async Task Migrate_IsIdempotent()
+    private sealed class ThrowingRefresher : KeeprawMail.Core.Auth.ITokenRefresher
     {
-        CreateLegacyDb();
-        var store = new InMemoryCredentialStore();
-        var m = new AccountCredentialMigrator(Cs, store);
-        await m.MigrateAsync();
-        var second = await m.MigrateAsync();
-        Assert.Equal(0, second.Migrated);
-        Assert.Equal(2, second.AlreadySecure);
-        Assert.Equal("LEGACY-PASSWORD-123", store.Data[CredentialKeys.Password("pw-1")]);
-    }
-
-    [Fact]
-    public async Task Migrate_StoreWriteFails_PlaintextKept_AccountsStillUsable()
-    {
-        CreateLegacyDb();
-        var store = new InMemoryCredentialStore { FailWrites = true };
-        var result = await new AccountCredentialMigrator(Cs, store).MigrateAsync();
-
-        Assert.Equal(0, result.Migrated);
-        Assert.Equal(2, result.FailedAccountIds.Count);
-        var rows = Rows();
-        Assert.Equal("LEGACY-PASSWORD-123", rows.Single(r => r.Id == "pw-1").Pw);
-        Assert.Equal("LEGACY-REFRESH-789", rows.Single(r => r.Id == "oa-1").Rt);
-        Assert.All(rows, r => Assert.Equal(0, r.Ver));
-    }
-
-    [Fact]
-    public async Task Migrate_VerifyMismatch_PlaintextKept()
-    {
-        CreateLegacyDb();
-        var store = new InMemoryCredentialStore { CorruptReads = true };
-        var result = await new AccountCredentialMigrator(Cs, store).MigrateAsync();
-        Assert.Equal(2, result.FailedAccountIds.Count);
-        Assert.Equal("LEGACY-PASSWORD-123", Rows().Single(r => r.Id == "pw-1").Pw);
-    }
-
-    [Fact]
-    public async Task Rollback_RestoresPlaintextForOldVersions()
-    {
-        CreateLegacyDb();
-        var store = new InMemoryCredentialStore();
-        var m = new AccountCredentialMigrator(Cs, store);
-        await m.MigrateAsync();
-
-        var n = await m.RollbackAsync();
-        Assert.Equal(2, n);
-        var rows = Rows();
-        Assert.Equal("LEGACY-PASSWORD-123", rows.Single(r => r.Id == "pw-1").Pw);
-        Assert.Equal("LEGACY-REFRESH-789", rows.Single(r => r.Id == "oa-1").Rt);
-        Assert.All(rows, r => Assert.Equal(0, r.Ver));
-
-        // 回滚后还能再次升级
-        var again = await m.MigrateAsync();
-        Assert.Equal(2, again.Migrated);
+        public Task<KeeprawMail.Core.Auth.TokenRefreshResult> RefreshAsync(string refreshToken, KeeprawMail.Core.Networking.ProxyEndpoint proxy, CancellationToken ct) =>
+            throw new NotSupportedException();
     }
 }

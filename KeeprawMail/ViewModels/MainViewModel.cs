@@ -298,7 +298,7 @@ namespace KeeprawMail.ViewModels
                 }
 
                 if (updateStatus)
-                    StatusMessage = Data.DatabaseContext.CredentialMigrationNotice ?? $"已加载 {_listItems.Count} 封邮件到列表";
+                    StatusMessage = $"已加载 {_listItems.Count} 封邮件到列表";
                 System.Diagnostics.Debug.WriteLine($"LoadInboxAsync: 加载了 {_listItems.Count} 封邮件");
             }
             catch (System.Exception ex)

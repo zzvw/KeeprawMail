@@ -12,13 +12,11 @@
 
 - [ ] 关闭旧版 Keepraw Mail，完整复制 `%LOCALAPPDATA%\KeeprawMail\` 到其它位置（含 `keepraw.db` 与 `Emails\`）。
 
-## 1. 旧数据库首次启动与 DPAPI 迁移
+## 1. 凭据只在安全存储里
 
-- [ ] 用新版程序启动，原有账号全部出现在“设置 → Accounts”。
-- [ ] `%LOCALAPPDATA%\KeeprawMail\credentials\` 下出现若干 `.bin` 文件（文件名是哈希，不含邮箱）。
-- [ ] 用 SQLite 工具打开 `keepraw.db`：`SELECT Email, Password, OAuthToken, RefreshToken, CredentialVersion, AuthType FROM Accounts;`
-      → 三个敏感列为空字符串，`CredentialVersion = 1`。
-- [ ] 若状态栏提示“N 个账号的凭据未能迁移……”，记录提示内容；账号应仍能正常收信。
+- [ ] 添加账号后，`%LOCALAPPDATA%\KeeprawMail\credentials\` 下出现若干 `.bin` 文件（文件名是哈希，不含邮箱）。
+- [ ] 用 SQLite 工具打开 `keepraw.db`：`PRAGMA table_info(Accounts);`
+      → 没有 `Password`、`OAuthToken`、`RefreshToken`、`CredentialVersion` 这四列。
 
 ## 2. 重启后账号与凭据仍可用
 
@@ -65,10 +63,6 @@
 - [ ] 添加 Gmail 时打开授权页后不操作，5 分钟后提示超时；或在等待中点“返回/取消”，登录流程结束。
 - [ ] 代理不可用（端口错误）→ 提示连接失败。
 - [ ] Token 被撤销 → 见第 8 项提示。
-
-## 10. 回滚（可选）
-
-- [ ] `KeeprawMail.exe --rollback-credential-migration` 后，旧版程序可以打开数据库并登录；再次用新版启动会重新迁移。
 
 ## 11. 第四轮修复（删除账号 / Gmail 同步诊断 / 正文空白）
 
@@ -796,3 +790,15 @@ PR #6 当前搜索范围是本机已经同步邮件的：主题、发件人姓�
 - [ ] 不点“显示图片”时，抓包确认打开邮件没有任何对外请求。
 - [ ] 证书无效的 `https` 图片（例如自签名站点）不显示，状态栏有提示。
 - [ ] 内嵌图片（cid）和“总是显示此发件人的图片”仍正常。
+
+## 32. 审计修复：不再兼容旧版本数据（状态：待人工验证）
+
+本版本数据库结构版本是 14，不升级旧库，也没有回退开关。以下都需要在真实 Windows 上确认。
+
+- [ ] 全新的空数据目录启动 → 正常进入主界面；`PRAGMA user_version;` 返回 14。
+- [ ] 添加账号、同步后退出再启动 → 账号和邮件都在。
+- [ ] 把旧版本（结构版本 13 或更早）的 `keepraw.db` 放进数据目录后启动 → 不进主界面，弹出标题为“KeeprawMail 无法启动”的窗口，写明结构版本不受支持、处理办法和数据目录路径；文字可以选中复制。
+- [ ] 关闭该窗口后，比较 `keepraw.db` 的大小和修改时间 → 与启动前一致，文件没有被改动或删除。
+- [ ] 把数据目录清空后再启动 → 正常进入主界面，可重新添加账号。
+- [ ] 运行 `KeeprawMail.exe --rollback-credential-migration` → 该参数已不存在，程序按普通方式启动。
+- [ ] 数据库文件丢失但 `.eml` 文件夹还在 → 启动后邮件从 `.eml` 重建出来，账号需要重新添加。
