@@ -24,10 +24,10 @@ public class ExternalAccessTests : IAsyncLifetime
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ExternalPrincipals'"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ExternalPermissionGrants'"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ExternalNetworkGrants'"));
-        Assert.Equal(12, await _db.ScalarAsync("PRAGMA user_version"));
+        Assert.Equal(13, await _db.ScalarAsync("PRAGMA user_version"));
 
         await _db.Repo.EnsureSchemaAsync();
-        Assert.Equal(12, await _db.ScalarAsync("PRAGMA user_version"));
+        Assert.Equal(13, await _db.ScalarAsync("PRAGMA user_version"));
     }
 
     [Fact]

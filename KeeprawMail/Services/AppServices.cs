@@ -1,6 +1,7 @@
 using KeeprawMail.Core.Auth;
 using KeeprawMail.Core.Networking;
 using KeeprawMail.Core.Security;
+using KeeprawMail.Core.Plugins;
 using KeeprawMail.Core.Storage;
 using KeeprawMail.Models;
 using System;
@@ -51,6 +52,28 @@ namespace KeeprawMail.Services
         private static readonly Lazy<AccountSecretsService> LazySecrets = new(() =>
             new AccountSecretsService(CredentialStore, SelectRefresher));
 
+        private static readonly Lazy<PluginHostManager> LazyPlugins = new(() =>
+        {
+            var db = new Data.DatabaseContext();
+            return new PluginHostManager(
+                db.ConnectionString,
+                Data.AppPaths.Root,
+                CredentialStore,
+                Network,
+                async ct =>
+                {
+                    var global = (await GetGlobalProxyAsync()).Global;
+                    return global.IsDirect ? global : await ProxyCredentials.ApplyGlobalAsync(global);
+                },
+                async (accountId, ct) =>
+                {
+                    var account = (await db.GetAccountsAsync()).FirstOrDefault(a => a.Id == accountId)
+                        ?? throw new InvalidOperationException("找不到插件请求使用的账号。");
+                    return await ImapService.OpenSessionAsync(account, ct);
+                },
+                new PluginConfirmationPrompt());
+        });
+
         /// <summary>DPAPI(CurrentUser) 加密的凭据存储。</summary>
         public static ICredentialStore CredentialStore => LazyStore.Value;
 
@@ -71,6 +94,9 @@ namespace KeeprawMail.Services
 
         /// <summary>唯一的 Token 管理服务。</summary>
         public static TokenManager Tokens => Secrets.Tokens;
+
+        /// <summary>进程级插件宿主；插件只按需启动，不在应用启动时自动运行。</summary>
+        public static PluginHostManager Plugins => LazyPlugins.Value;
 
         private static ITokenRefresher SelectRefresher(string? provider) => provider switch
         {

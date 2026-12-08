@@ -23,6 +23,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KeeprawMail.Core\KeeprawMail.Core.csproj" />
+    <ProjectReference Include="..\plugins\examples\ai-summary\AiSummaryPlugin.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\plugins\examples\ai-summary\plugin.json" Link="ai-summary-plugin.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -43,14 +43,14 @@ public sealed class ExternalAccessException(string code, string message) : Excep
     public string? BodyState { get; init; }
 
     public static ExternalAccessException PermissionDenied(string capability) =>
-        new("permission_denied", $"没有授权 {capability}。请在 KeeprawMail 的 MCP 权限设置中授权后重试。");
+        new("permission_denied", $"没有授权 {capability}。请在 KeeprawMail 的外部访问权限设置中授权后重试。");
 
     public static ExternalAccessException Disabled() =>
-        new("principal_disabled", "这个 MCP profile 已停用。请在 KeeprawMail 设置中启用后重试。");
+        new("principal_disabled", "这个外部访问主体已停用。请在 KeeprawMail 设置中启用后重试。");
 
     public static ExternalAccessException NotFound(string what) =>
         new("not_found", $"没有找到{what}。");
 
     public static ExternalAccessException BodyNotDownloaded(string state) =>
-        new("body_not_downloaded", "这封邮件的完整正文还没有下载到本机。请先在 KeeprawMail 中打开它或等待完整下载完成；MCP 不会替你联网下载。") { BodyState = state };
+        new("body_not_downloaded", "这封邮件的完整正文还没有下载到本机。请先在 KeeprawMail 中打开它或等待完整下载完成；外部访问不会替你联网下载。") { BodyState = state };
 }

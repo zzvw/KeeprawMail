@@ -12,10 +12,10 @@ public sealed class ExternalPermissionStore
 
     public ExternalPermissionStore(string connectionString) => _connectionString = connectionString;
 
-    public async Task<ExternalPrincipal> CreatePrincipalAsync(string type, string displayName, CancellationToken ct = default)
+    public async Task<ExternalPrincipal> CreatePrincipalAsync(string type, string displayName, CancellationToken ct = default, string? id = null)
     {
         if (string.IsNullOrWhiteSpace(displayName)) throw new ArgumentException("名称不能为空。", nameof(displayName));
-        var principal = new ExternalPrincipal(type, Guid.NewGuid().ToString("N"), displayName.Trim(), Enabled: false, DateTimeOffset.UtcNow);
+        var principal = new ExternalPrincipal(type, id ?? Guid.NewGuid().ToString("N"), displayName.Trim(), Enabled: false, DateTimeOffset.UtcNow);
         using var c = await OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"INSERT INTO ExternalPrincipals(Type, Id, DisplayName, Enabled, CreatedAt)
@@ -156,6 +156,60 @@ public sealed class ExternalPermissionStore
             else ids.Add(grant.AccountId);
         }
         return (true, wildcard, ids);
+    }
+
+    public async Task SetNetworkGrantAsync(string type, string id, string normalizedUrl, bool granted, CancellationToken ct = default)
+    {
+        using var c = await OpenAsync(ct).ConfigureAwait(false);
+        using var tx = c.BeginTransaction();
+        using (var del = c.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM ExternalNetworkGrants WHERE PrincipalType=$Type AND PrincipalId=$Id AND NormalizedUrl=$Url";
+            del.Parameters.AddWithValue("$Type", type);
+            del.Parameters.AddWithValue("$Id", id);
+            del.Parameters.AddWithValue("$Url", normalizedUrl);
+            await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        if (granted)
+        {
+            using var ins = c.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = "INSERT INTO ExternalNetworkGrants(PrincipalType, PrincipalId, NormalizedUrl, CreatedAt) VALUES ($Type,$Id,$Url,$CreatedAt)";
+            ins.Parameters.AddWithValue("$Type", type);
+            ins.Parameters.AddWithValue("$Id", id);
+            ins.Parameters.AddWithValue("$Url", normalizedUrl);
+            ins.Parameters.AddWithValue("$CreatedAt", DateTimeOffset.UtcNow.ToString("o"));
+            await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<string>> GetNetworkGrantsAsync(string type, string id, CancellationToken ct = default)
+    {
+        using var c = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT NormalizedUrl FROM ExternalNetworkGrants WHERE PrincipalType=$Type AND PrincipalId=$Id ORDER BY NormalizedUrl";
+        cmd.Parameters.AddWithValue("$Type", type);
+        cmd.Parameters.AddWithValue("$Id", id);
+        var rows = new List<string>();
+        using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false)) rows.Add(r.GetString(0));
+        return rows;
+    }
+
+    /// <summary>精确 URL 授权检查；主体不存在或停用、没有这一行时一律 false。</summary>
+    public async Task<bool> IsNetworkGrantedAsync(string type, string id, string normalizedUrl, CancellationToken ct = default)
+    {
+        using var c = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = @"SELECT COUNT(*) FROM ExternalNetworkGrants g
+            JOIN ExternalPrincipals p ON p.Type=g.PrincipalType AND p.Id=g.PrincipalId
+            WHERE g.PrincipalType=$Type AND g.PrincipalId=$Id AND g.NormalizedUrl=$Url AND p.Enabled=1";
+        cmd.Parameters.AddWithValue("$Type", type);
+        cmd.Parameters.AddWithValue("$Id", id);
+        cmd.Parameters.AddWithValue("$Url", normalizedUrl);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)) > 0;
     }
 
     private static void AddGrantParameters(SqliteCommand cmd, string type, string id, string capability, string? accountId)

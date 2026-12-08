@@ -69,6 +69,7 @@ namespace KeeprawMail.Views
                 // 加载账号列表和 MCP profiles
                 await LoadAccountsAsync();
                 await LoadMcpProfilesAsync();
+                await LoadPluginsAsync();
 
                 // 加载全局代理设置
                 var proxy = await App.SettingsService.GetGlobalProxyAsync();

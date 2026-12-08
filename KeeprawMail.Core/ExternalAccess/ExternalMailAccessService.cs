@@ -130,7 +130,7 @@ public sealed class ExternalMailAccessService
             ? content.Body
             : content.IsHtml ? MailComposer.HtmlToPlainText(content.Body) : content.Body;
         if (Encoding.UTF8.GetByteCount(body) > MaxBodyBytes)
-            throw new ExternalAccessException("message_too_large", "这封邮件正文超过 MCP 单次读取上限（2 MiB）。");
+            throw new ExternalAccessException("message_too_large", "这封邮件正文超过外部访问单次读取上限（2 MiB）。");
         return new ExternalMessageBody(
             row.Id,
             row.AccountId,

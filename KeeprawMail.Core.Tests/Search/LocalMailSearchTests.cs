@@ -523,7 +523,7 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version"));
-        Assert.Equal(12, MailStoreSchema.SchemaVersion); // v7 完整正文搜索索引；v8 本地导入邮件标记；v9 文件夹目录；v10 发件箱 / 草稿；v11 附件与会话元数据；v12 外部主体 / 权限
+        Assert.Equal(13, MailStoreSchema.SchemaVersion); // v7 完整正文搜索索引；v8 本地导入邮件标记；v9 文件夹目录；v10 发件箱 / 草稿；v11 附件与会话元数据；v12 外部主体 / 权限；v13 插件安装
         var after = (await _db.Emails.GetForAccountAsync("gmail")).Single();
         Assert.Equal(before, after);
         Assert.True(after.IsRead);

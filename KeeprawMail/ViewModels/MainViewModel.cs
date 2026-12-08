@@ -37,6 +37,7 @@ namespace KeeprawMail.ViewModels
             };
             
             // 从数据库加载邮件；同时启动完整正文索引后台队列（迁移 / 新邮件 / 新下载都会经过这个队列）
+            Services.AppServices.Plugins.OutboxEnqueued += accountId => { _ = ProcessOutboxAsync(); };
             StartSearchIndexer();
             _ = InitializeOutboxAsync();
             _ = LoadLocalEmailsAsync();
@@ -825,6 +826,7 @@ namespace KeeprawMail.ViewModels
         /// <summary>窗口真正退出时停止后台 IDLE 连接；最小化到托盘时不调用。</summary>
         public async System.Threading.Tasks.Task ShutdownAsync()
         {
+            await Services.AppServices.Plugins.DisposeAsync();
             if (_autoReceiveService != null)
             {
                 await _autoReceiveService.DisposeAsync();

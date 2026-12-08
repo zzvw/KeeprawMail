@@ -140,9 +140,10 @@ public static class MailStoreSchema
     ///  * 10：Accounts 增加 DisplayName / Signature；新增持久化发件箱 OutgoingMessages 与写信草稿映射 ComposeDrafts。
     ///  * 11：Emails 增加 HasAttachment / MessageId / InReplyTo / ReferencesText / LocalParseVersion，用于附件标记与会话归并；只新增列，不回填或删除邮件。
     ///  * 12：新增外部主体 / 权限授权 / 网络授权表（插件与 MCP 共用）。只新增表，默认没有任何主体和授权。
+    ///  * 13：新增插件安装实例与插件非秘密设置表。只新增表，默认没有插件。
     /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
     /// </summary>
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -284,6 +285,34 @@ public static class MailStoreSchema
             FOREIGN KEY(PrincipalType, PrincipalId) REFERENCES ExternalPrincipals(Type, Id)
         );";
 
+    /// <summary>插件安装实例。Id 与 ExternalPrincipals 中 Type='plugin' 的主体 id 相同。</summary>
+    public const string PluginInstallationsTableSql = @"
+        CREATE TABLE IF NOT EXISTS PluginInstallations (
+            Id TEXT PRIMARY KEY,
+            ManifestId TEXT NOT NULL,
+            Name TEXT NOT NULL,
+            Version TEXT NOT NULL,
+            PackageHash TEXT NOT NULL,
+            InstallPath TEXT NOT NULL,
+            Status TEXT NOT NULL,
+            LastError TEXT,
+            ManifestJson TEXT NOT NULL,
+            CreatedAt TEXT NOT NULL,
+            UpdatedAt TEXT NOT NULL
+        );";
+
+    /// <summary>插件非秘密设置。secret 类型只保存空字符串和 IsSecret=1 标记，秘密原值永远不进 SQLite。</summary>
+    public const string PluginSettingsTableSql = @"
+        CREATE TABLE IF NOT EXISTS PluginSettings (
+            InstallationId TEXT NOT NULL,
+            Key TEXT NOT NULL,
+            Value TEXT NOT NULL,
+            IsSecret INTEGER NOT NULL DEFAULT 0,
+            UpdatedAt TEXT NOT NULL,
+            PRIMARY KEY(InstallationId, Key),
+            FOREIGN KEY(InstallationId) REFERENCES PluginInstallations(Id)
+        );";
+
     /// <summary>network.fetch 的精确 URL 授权。第一版 MCP 不使用；插件宿主与 MCP 共用同一套表。</summary>
     public const string ExternalNetworkGrantsTableSql = @"
         CREATE TABLE IF NOT EXISTS ExternalNetworkGrants (
@@ -406,7 +435,7 @@ public static class MailStoreSchema
     /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql, ExternalPrincipalsTableSql, ExternalPermissionGrantsTableSql, ExternalNetworkGrantsTableSql })
+        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql, ExternalPrincipalsTableSql, ExternalPermissionGrantsTableSql, ExternalNetworkGrantsTableSql, PluginInstallationsTableSql, PluginSettingsTableSql })
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = sql;
