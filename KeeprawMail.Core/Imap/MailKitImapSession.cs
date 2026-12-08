@@ -1,6 +1,7 @@
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
+using KeeprawMail.Core.Receiving;
 
 namespace KeeprawMail.Core.Imap;
 
@@ -10,7 +11,7 @@ namespace KeeprawMail.Core.Imap;
 /// 同步只取元数据；完整邮件用 BODY.PEEK[] 原样下载，不因阅读或下载改变服务器上的 \Seen。
 /// 同步读取用只读模式打开文件夹；用户明确执行的邮件写操作才改用读写模式。
 /// </summary>
-public sealed class MailKitImapSession : IImapMailSession
+public sealed class MailKitImapSession : IImapMailSession, IImapIdleSession
 {
     private readonly ImapClient _client;
     private readonly IDisposable? _owner;
@@ -41,6 +42,7 @@ public sealed class MailKitImapSession : IImapMailSession
     public bool SupportsCondStore => _client.Capabilities.HasFlag(ImapCapabilities.CondStore);
     public bool SupportsQResync { get; }
     public bool SupportsUidPlus => _client.Capabilities.HasFlag(ImapCapabilities.UidPlus);
+    public bool SupportsIdle => _client.Capabilities.HasFlag(ImapCapabilities.Idle);
 
     public async Task<MailboxSnapshot> OpenMailboxAsync(string mailboxName, CancellationToken ct)
     {
@@ -249,6 +251,46 @@ public sealed class MailKitImapSession : IImapMailSession
         var folder = await OpenFolderAsync(mailboxName, ct, FolderAccess.ReadWrite).ConfigureAwait(false);
         await folder.AddFlagsAsync(ids, MessageFlags.Deleted, true, ct).ConfigureAwait(false);
         await folder.ExpungeAsync(ids, ct).ConfigureAwait(false);
+    }
+
+    public async Task<IdleMailboxState> OpenMailboxForIdleAsync(string mailboxName, CancellationToken ct)
+    {
+        if (!SupportsIdle)
+            throw new NotSupportedException("服务器不支持 IMAP IDLE。");
+        var folder = await OpenFolderAsync(mailboxName, ct).ConfigureAwait(false);
+        return new IdleMailboxState(folder.UidNext is UniqueId next && next.Id > 0 ? next.Id - 1 : null);
+    }
+
+    public async Task<IdleWaitResult> WaitForMailboxChangeAsync(string mailboxName, TimeSpan maxWait, CancellationToken ct)
+    {
+        if (!SupportsIdle)
+            throw new NotSupportedException("服务器不支持 IMAP IDLE。");
+        var folder = await OpenFolderAsync(mailboxName, ct).ConfigureAwait(false);
+        var changed = false;
+        using var done = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        done.CancelAfter(maxWait);
+        EventHandler<EventArgs> handler = (_, _) =>
+        {
+            changed = true;
+            done.Cancel();
+        };
+        folder.CountChanged += handler;
+        try
+        {
+            try
+            {
+                await _client.IdleAsync(done.Token, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && done.IsCancellationRequested)
+            {
+                // doneToken 是 MailKit 结束 IDLE 的正常信号：超时重新进 IDLE，变化则触发增量同步。
+            }
+            return changed ? IdleWaitResult.ChangeDetected : IdleWaitResult.TimedOut;
+        }
+        finally
+        {
+            folder.CountChanged -= handler;
+        }
     }
 
     private async Task<IMailFolder> GetFolderAsync(string mailboxName, CancellationToken ct)

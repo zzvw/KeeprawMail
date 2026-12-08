@@ -26,6 +26,10 @@ public sealed class AccountSyncReport
     public List<FolderFailure> FolderFailures { get; } = new();
     /// <summary>本次同步新增（新写入本地）的邮件数。</summary>
     public int EmailCount { get; set; }
+    /// <summary>本次增量同步新写入本地的邮件 Id（首次基线不算）。</summary>
+    public List<string> NewMessageIds { get; } = new();
+    /// <summary>每个文件夹本次同步结束时的 UID 游标。</summary>
+    public Dictionary<string, uint> UidCursors { get; } = new(System.StringComparer.OrdinalIgnoreCase);
     public int BodyFailures { get; set; }
 
     /// <summary>本次同步更新的已读 / 星标状态数。</summary>

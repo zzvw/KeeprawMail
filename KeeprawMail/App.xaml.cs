@@ -10,6 +10,8 @@ namespace KeeprawMail
         public static ViewModels.MainViewModel MainViewModel { get; private set; } = null!;
         public static Services.SettingsService SettingsService { get; private set; } = null!;
         public static Window? MainWindowInstance { get; private set; }
+        public static string? NotificationRegistrationError { get; private set; }
+        public static bool InitialCloseToTray { get; private set; } = true;
 
         public App()
         {
@@ -45,9 +47,18 @@ namespace KeeprawMail
                 }
                 System.Diagnostics.Debug.WriteLine("==> 数据库初始化完成");
 
+                // 1.2 Windows 通知：注册失败不阻断启动，但原因会放到状态栏让用户看见。
+                NotificationRegistrationError = Services.WindowsNotificationService.Initialize();
+                Services.WindowsNotificationService.OpenEmailRequested += (_, emailId) =>
+                {
+                    var window = MainWindowInstance as MainWindow;
+                    window?.DispatcherQueue.TryEnqueue(() => _ = window.ShowEmailByIdAsync(emailId));
+                };
+
                 // 2. 初始化 SettingsService
                 System.Diagnostics.Debug.WriteLine("==> 开始初始化 SettingsService...");
                 SettingsService = new Services.SettingsService(dbContext);
+                InitialCloseToTray = await SettingsService.GetCloseToTrayAsync();
                 System.Diagnostics.Debug.WriteLine("==> SettingsService 初始化完成");
 
                 // 3. 初始化 ViewModel

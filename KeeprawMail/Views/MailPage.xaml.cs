@@ -252,6 +252,22 @@ namespace KeeprawMail.Views
         }
 
 
+        /// <summary>通知点击后按本地 Id 打开邮件；邮件不在当前分页里也能打开，因为直接从数据库读该行。</summary>
+        public async System.Threading.Tasks.Task OpenEmailByIdAsync(string emailId)
+        {
+            var db = new Data.DatabaseContext();
+            var email = await db.GetEmailByIdAsync(emailId);
+            if (email == null)
+            {
+                ViewModel.StatusMessage = "通知对应的邮件已不在本地（可能已被删除或移出该文件夹）。";
+                return;
+            }
+            var existing = ViewModel.Emails.FirstOrDefault(e => e.Id == emailId);
+            if (existing != null) email = existing;
+            EmailListView.SelectedItem = existing;
+            await OpenEmailMessageAsync(email);
+        }
+
         /// <summary>打开一封邮件（列表主行或展开的会话成员都会走这里）。</summary>
         private async System.Threading.Tasks.Task OpenEmailMessageAsync(EmailMessage selectedEmail)
         {

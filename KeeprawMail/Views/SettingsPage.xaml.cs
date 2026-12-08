@@ -9,6 +9,7 @@ namespace KeeprawMail.Views
     public sealed partial class SettingsPage : Page
     {
         private bool _loadingConversationSetting;
+        private bool _loadingGeneralSettings;
 
         public SettingsPage()
         {
@@ -37,13 +38,21 @@ namespace KeeprawMail.Views
                 DarkModeToggle.IsOn = (theme == ElementTheme.Dark);
 
                 _loadingConversationSetting = true;
+                _loadingGeneralSettings = true;
                 try
                 {
                     ConversationGroupingToggle.IsOn = await App.SettingsService.GetConversationGroupingEnabledAsync();
+                    NotificationsToggle.IsOn = await App.SettingsService.GetNotificationsEnabledAsync();
+                    CloseToTrayToggle.IsOn = await App.SettingsService.GetCloseToTrayAsync();
+                    StartupToggle.IsOn = Services.StartupRegistration.IsEnabled();
+                    PollMinutesNumberBox.Value = await App.SettingsService.GetAutoReceivePollMinutesAsync();
+                    NotificationErrorText.Text = App.NotificationRegistrationError ?? "";
+                    NotificationErrorText.Visibility = string.IsNullOrEmpty(App.NotificationRegistrationError) ? Visibility.Collapsed : Visibility.Visible;
                 }
                 finally
                 {
                     _loadingConversationSetting = false;
+                    _loadingGeneralSettings = false;
                 }
 
                 // 加载账号列表
@@ -139,6 +148,74 @@ namespace KeeprawMail.Views
             }
         }
 
+        private async void NotificationsToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loadingGeneralSettings) return;
+            try
+            {
+                await App.SettingsService.SaveNotificationsEnabledAsync(NotificationsToggle.IsOn);
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("通知设置保存失败", ex.Message);
+            }
+        }
+
+        private async void CloseToTrayToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loadingGeneralSettings) return;
+            try
+            {
+                await App.SettingsService.SaveCloseToTrayAsync(CloseToTrayToggle.IsOn);
+                if (App.MainWindowInstance is MainWindow window) window.SetCloseToTray(CloseToTrayToggle.IsOn);
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("托盘设置保存失败", ex.Message);
+            }
+        }
+
+        private async void StartupToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loadingGeneralSettings) return;
+            try
+            {
+                Services.StartupRegistration.SetEnabled(StartupToggle.IsOn);
+            }
+            catch (Exception ex)
+            {
+                _loadingGeneralSettings = true;
+                try { StartupToggle.IsOn = Services.StartupRegistration.IsEnabled(); }
+                finally { _loadingGeneralSettings = false; }
+                await ShowErrorDialog("开机自启设置失败", ex.Message);
+            }
+        }
+
+        private async void SavePollInterval_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (double.IsNaN(PollMinutesNumberBox.Value))
+                {
+                    await ShowErrorDialog("验证失败", "轮询间隔不能为空。");
+                    return;
+                }
+                if (PollMinutesNumberBox.Value % 1 != 0)
+                {
+                    await ShowErrorDialog("验证失败", "轮询间隔必须是整数分钟。");
+                    return;
+                }
+                var minutes = (int)PollMinutesNumberBox.Value;
+                await App.SettingsService.SaveAutoReceivePollMinutesAsync(minutes);
+                await App.MainViewModel.RestartAutoReceiveAsync();
+                await ShowSuccessDialog("保存成功", "不支持 IMAP IDLE 的服务器将按新的间隔轮询。");
+            }
+            catch (Exception ex)
+            {
+                await ShowErrorDialog("轮询间隔保存失败", ex.Message);
+            }
+        }
+
         /// <summary>会话归并开关：保存后立刻重算当前列表，不需要重启。</summary>
         private async void ConversationGroupingToggle_Toggled(object sender, RoutedEventArgs e)
         {
@@ -212,6 +289,7 @@ namespace KeeprawMail.Views
 
                 // 保存到数据库
                 await App.SettingsService.SaveGlobalProxyAsync(proxyConfig);
+                await App.MainViewModel.RestartAutoReceiveAsync();
 
                 // 显示成功提示
                 await ShowSuccessDialog("保存成功", "全局代理设置已保存，所有选择“Use Global Settings”的账号会立即使用此配置");
@@ -495,6 +573,7 @@ namespace KeeprawMail.Views
                         
                         // 保存到数据库
                         await dbContext.SaveAccountAsync(account);
+                        await App.MainViewModel.RestartAutoReceiveAccountAsync(account.Id, account.Email);
                         
                         // 重新加载账号列表
                         await LoadAccountsAsync();
@@ -530,6 +609,7 @@ namespace KeeprawMail.Views
                 }
 
                 await Services.AppServices.ReauthorizeGmailAsync(account);
+                await App.MainViewModel.RestartAutoReceiveAccountAsync(account.Id, account.Email);
 
                 // 重新授权只证明新 Token 已获取并保存，不代表已经能收信：提示并让用户立即做一次受控同步
                 var next = new ContentDialog

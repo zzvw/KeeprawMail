@@ -46,9 +46,16 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private readonly object _gate = new();
+    private readonly ConcurrentDictionary<int, TcpClient> _clients = new();
+    private int _mailboxVersion;
 
     public Dictionary<string, Mailbox> Mailboxes { get; } = new(StringComparer.Ordinal);
     public bool CondStore { get; set; }
+    public bool Idle { get; set; } = true;
+    /// <summary>OAuth 验证：参数为用户名和 access token；返回 false 时服务器拒绝 XOAUTH2。未设置时接受。</summary>
+    public Func<string, string?, bool>? OAuthValidator { get; set; }
+    /// <summary>XOAUTH2 尝试（用户名，Token；Token 只用于测试断言，不写入日志）。</summary>
+    public ConcurrentQueue<(string User, string? Token)> OAuthAttempts { get; } = new();
     public int Port { get; }
 
     /// <summary>每条命令（不含 tag），如 "UID FETCH 1:500 (UID FLAGS ...)"。</summary>
@@ -123,6 +130,7 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                 Raw = raw, Parsed = parsed,
             };
             mb.Messages.Add(m);
+            _mailboxVersion++;
             return m;
         }
     }
@@ -159,10 +167,17 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         }
     }
 
-    private string Capabilities => "IMAP4rev1 LITERAL+ UIDPLUS MOVE NAMESPACE SPECIAL-USE" + (CondStore ? " CONDSTORE" : "");
+    private string Capabilities => "IMAP4rev1 LITERAL+ UIDPLUS MOVE NAMESPACE SPECIAL-USE" + (CondStore ? " CONDSTORE" : "") + (Idle ? " IDLE" : "");
+
+    public void DropConnections()
+    {
+        foreach (var client in _clients.Values) client.Dispose();
+    }
 
     private async Task HandleAsync(TcpClient client)
     {
+        var clientId = client.GetHashCode();
+        _clients[clientId] = client;
         using (client)
         {
             var stream = client.GetStream();
@@ -185,6 +200,39 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                         await WriteAsync(stream, $"* CAPABILITY {Capabilities}\r\n{tag} OK done\r\n");
                     else if (upper.StartsWith("LOGIN"))
                         await WriteAsync(stream, $"{tag} OK [CAPABILITY {Capabilities}] logged in\r\n");
+                    else if (upper.StartsWith("AUTHENTICATE XOAUTH2"))
+                    {
+                        var authParts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        string? encoded = authParts.Length >= 3 ? authParts[2] : null;
+                        if (encoded == null)
+                        {
+                            await WriteAsync(stream, "+ \r\n");
+                            encoded = await reader.ReadLineAsync(_cts.Token);
+                        }
+                        string user = "";
+                        string? token = null;
+                        try
+                        {
+                            var payload = Encoding.Latin1.GetString(Convert.FromBase64String(encoded ?? ""));
+                            var userMatch = Regex.Match(payload, "user=([^\x01]+)");
+                            var tokenMatch = Regex.Match(payload, "auth=Bearer ([^\x01]+)");
+                            if (userMatch.Success) user = userMatch.Groups[1].Value;
+                            if (tokenMatch.Success) token = tokenMatch.Groups[1].Value;
+                        }
+                        catch (FormatException) { }
+                        OAuthAttempts.Enqueue((user, token));
+                        if (OAuthValidator?.Invoke(user, token) ?? true)
+                            await WriteAsync(stream, $"{tag} OK [CAPABILITY {Capabilities}] authenticated\r\n");
+                        else
+                            await WriteAsync(stream, $"{tag} NO AUTHENTICATIONFAILED invalid token\r\n");
+                    }
+                    else if (upper.StartsWith("IDLE") && selected != null)
+                    {
+                        if (!Idle)
+                            await WriteAsync(stream, $"{tag} BAD idle unsupported\r\n");
+                        else
+                            await HandleIdleAsync(stream, reader, selected, tag);
+                    }
                     else if (upper.StartsWith("NOOP"))
                         await WriteAsync(stream, $"{tag} OK noop\r\n");
                     else if (upper.StartsWith("LOGOUT"))
@@ -325,6 +373,50 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                 }
             }
             catch { }
+            _clients.TryRemove(clientId, out _);
+        }
+    }
+
+    private async Task HandleIdleAsync(NetworkStream stream, StreamReader reader, Mailbox selected, string tag)
+    {
+        await WriteAsync(stream, "+ idling\r\n");
+        int version;
+        lock (_gate) version = _mailboxVersion;
+        var readTask = reader.ReadLineAsync(_cts.Token).AsTask();
+        while (true)
+        {
+            var changeTask = WaitForMailboxVersionChangeAsync(version);
+            var completed = await Task.WhenAny(readTask, changeTask);
+            if (completed == changeTask)
+            {
+                version = await changeTask;
+                int count;
+                lock (_gate) count = selected.Messages.Count;
+                await WriteAsync(stream, $"* {count} EXISTS\r\n");
+                continue;
+            }
+
+            var line = await readTask;
+            if (line == null) return;
+            if (line.Trim().Equals("DONE", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteAsync(stream, $"{tag} OK idle done\r\n");
+                return;
+            }
+            await WriteAsync(stream, $"{tag} BAD expected DONE\r\n");
+            return;
+        }
+    }
+
+    private async Task<int> WaitForMailboxVersionChangeAsync(int version)
+    {
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (_mailboxVersion != version) return _mailboxVersion;
+            }
+            await Task.Delay(20, _cts.Token);
         }
     }
 

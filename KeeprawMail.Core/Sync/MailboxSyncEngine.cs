@@ -44,6 +44,10 @@ public sealed class MailboxSyncResult
     public bool UidValidityReset { get; set; }
     public bool FullReconcilePerformed { get; set; }
     public int NewMessages { get; set; }
+    /// <summary>增量同步新写入本地的邮件 Id；首次建立基线不填入，避免把历史邮件当成“新邮件”通知。</summary>
+    public List<string> NewMessageIds { get; } = new();
+    /// <summary>本次同步结束时的 UID 游标；自动收信用它发现“同步后到进入 IDLE 前”到达的邮件。</summary>
+    public uint LastProcessedUid { get; set; }
     public int FlagUpdates { get; set; }
     public int RemovedLocal { get; set; }
     public int BodyCacheInvalidated { get; set; }
@@ -153,6 +157,7 @@ public sealed class MailboxSyncEngine
                 AccountId = accountId, MailboxName = mailbox, UidValidity = snap.UidValidity, LastProcessedUid = finalCursor,
                 HighestModSeq = finalModSeq, LastSuccessfulSyncAt = now, LastFullReconcileAt = now,
             }, ct)).ConfigureAwait(false);
+            result.LastProcessedUid = finalCursor;
             return;
         }
 
@@ -191,6 +196,7 @@ public sealed class MailboxSyncEngine
             processed += batch.Count;
             progress?.Report(new MailboxSyncProgress(mailbox, MailboxSyncPhase.Baseline, processed, serverUids.Count));
         }
+        result.LastProcessedUid = finalCursor;
     }
 
     /// <summary>旧版数据的映射校验：同一 UID 的主题、发件人地址与时间（秒级）都一致才认为是同一封邮件。</summary>
@@ -224,6 +230,7 @@ public sealed class MailboxSyncEngine
                 await Db(() => _emails.ApplyMetadataBatchAsync(accountId, mailbox, messages, st, null, ct)).ConfigureAwait(false);
                 state = st;
                 result.NewMessages += messages.Count;
+                foreach (var message in messages) result.NewMessageIds.Add(EmailIdentity.Build(accountId, mailbox, message.Uid));
                 processed += batch.Count;
                 progress?.Report(new MailboxSyncProgress(mailbox, MailboxSyncPhase.NewMessages, processed, uids.Count));
             }
@@ -348,6 +355,7 @@ public sealed class MailboxSyncEngine
 
         var final = state with { LastSuccessfulSyncAt = now };
         await Db(() => _states.SaveAsync(final, ct)).ConfigureAwait(false);
+        result.LastProcessedUid = final.LastProcessedUid;
     }
 
     // ------------------------------------------------------------------ 工具

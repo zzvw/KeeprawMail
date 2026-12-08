@@ -42,6 +42,9 @@ namespace KeeprawMail.Services
         private const string IncludeGmailAllMailPrefix = "IncludeGmailAllMail:";
         private const string RemoteImagesSenderPrefix = "RemoteImagesAllowedSender:";
         private const string ConversationGroupingKey = "ConversationGroupingEnabled";
+        private const string NotificationsEnabledKey = "NotificationsEnabled";
+        private const string CloseToTrayKey = "CloseToTray";
+        private const string AutoReceivePollMinutesKey = "AutoReceivePollMinutes";
 
         /// <summary>
         /// 主题变更事件
@@ -159,6 +162,39 @@ namespace KeeprawMail.Services
         public async Task SaveConversationGroupingEnabledAsync(bool enabled)
         {
             await _dbContext.SaveSettingAsync(ConversationGroupingKey, enabled ? "1" : "0");
+        }
+
+        /// <summary>新邮件 Windows 通知开关。默认开启，因为设置页一直显示为开启。</summary>
+        public async Task<bool> GetNotificationsEnabledAsync()
+        {
+            var value = await _dbContext.GetSettingAsync(NotificationsEnabledKey);
+            return !string.Equals(value, "0", System.StringComparison.Ordinal);
+        }
+
+        public async Task SaveNotificationsEnabledAsync(bool enabled) =>
+            await _dbContext.SaveSettingAsync(NotificationsEnabledKey, enabled ? "1" : "0");
+
+        /// <summary>关闭窗口时是否最小化到系统托盘继续收信。默认 true；false 表示直接退出。</summary>
+        public async Task<bool> GetCloseToTrayAsync()
+        {
+            var value = await _dbContext.GetSettingAsync(CloseToTrayKey);
+            return !string.Equals(value, "0", System.StringComparison.Ordinal);
+        }
+
+        public async Task SaveCloseToTrayAsync(bool enabled) =>
+            await _dbContext.SaveSettingAsync(CloseToTrayKey, enabled ? "1" : "0");
+
+        /// <summary>服务器不支持 IDLE 时的轮询间隔（分钟），默认 5 分钟。</summary>
+        public async Task<int> GetAutoReceivePollMinutesAsync()
+        {
+            var value = await _dbContext.GetSettingAsync(AutoReceivePollMinutesKey);
+            return int.TryParse(value, out var minutes) && minutes >= 1 ? Math.Min(minutes, 120) : 5;
+        }
+
+        public async Task SaveAutoReceivePollMinutesAsync(int minutes)
+        {
+            if (minutes < 1 || minutes > 120) throw new ArgumentOutOfRangeException(nameof(minutes), "轮询间隔必须在 1-120 分钟之间。");
+            await _dbContext.SaveSettingAsync(AutoReceivePollMinutesKey, minutes.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         /// <summary>

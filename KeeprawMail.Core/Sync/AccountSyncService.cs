@@ -85,6 +85,8 @@ public sealed class AccountSyncService
                     var r = await _engine.SyncAsync(connection.Session, accountId, folder, progress, ct).ConfigureAwait(false);
                     report.FlagUpdates += r.FlagUpdates;
                     report.RemovedLocal += r.RemovedLocal;
+                    report.NewMessageIds.AddRange(r.NewMessageIds);
+                    report.UidCursors[folder] = r.LastProcessedUid;
                     if (r.UidValidityReset) report.UidValidityResets.Add(folder);
                     _log?.Invoke($"folder {email}/{folder}: baseline={r.BaselinePerformed} new={r.NewMessages} flags={r.FlagUpdates}({r.FlagStrategy}) removed={r.RemovedLocal} reconcile={r.FullReconcilePerformed} removalCheck={r.RemovalCheckPerformed} uidvalidityReset={r.UidValidityReset}");
                     return r.NewMessages;

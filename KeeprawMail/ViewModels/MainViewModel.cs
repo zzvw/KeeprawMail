@@ -112,6 +112,17 @@ namespace KeeprawMail.ViewModels
 
         partial void OnOutboxStatusTextChanged(string value) => OnPropertyChanged(nameof(OutboxStatusVisibility));
 
+        [ObservableProperty]
+        private string autoReceiveStatusText = string.Empty;
+
+        public Microsoft.UI.Xaml.Visibility AutoReceiveStatusVisibility =>
+            string.IsNullOrEmpty(AutoReceiveStatusText) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+
+        partial void OnAutoReceiveStatusTextChanged(string value) => OnPropertyChanged(nameof(AutoReceiveStatusVisibility));
+
+        /// <summary>托盘图标未读数（只统计所有账号 INBOX）。</summary>
+        public event EventHandler<int>? UnreadTotalChanged;
+
         /// <summary>
         /// 从数据库重新加载账号与当前列表：默认首页时加载统一收件箱；搜索状态下保留搜索关键词并重新执行本地搜索（不会悄悄跳回收件箱）。
         /// 同步结束、设置页删除 / 修改账号后都调用这里。
@@ -149,6 +160,15 @@ namespace KeeprawMail.ViewModels
                 return;
             }
 
+            try
+            {
+                await EnsureAutoReceiveAsync();
+            }
+            catch (System.Exception ex)
+            {
+                StatusMessage = "启动自动收信失败：" + ex.Message;
+            }
+
             switch (_listMode)
             {
                 case ListMode.Search when _activeSearch != null:
@@ -171,6 +191,7 @@ namespace KeeprawMail.ViewModels
             FolderItems.Clear();
 
             var inboxUnread = unread.Where(x => x.Key.EndsWith("\nINBOX", System.StringComparison.OrdinalIgnoreCase)).Sum(x => x.Value);
+            UnreadTotalChanged?.Invoke(this, inboxUnread);
             var allInbox = new FolderListItem
             {
                 Key = "all-inbox",
@@ -444,6 +465,9 @@ namespace KeeprawMail.ViewModels
         private Core.Sync.FullDownloadService? _downloadService;
         private bool _searchIndexerStarted;
         private bool _startupDownloadsScheduled;
+        private Core.Receiving.AutoReceiveService? _autoReceiveService;
+        private readonly System.Threading.SemaphoreSlim _autoReceiveGate = new(1, 1);
+        private readonly System.Collections.Generic.Dictionary<string, Core.Receiving.AutoReceiveAccountStatus> _autoReceiveStates = new();
         private readonly System.Threading.SynchronizationContext? _uiContext;
         private readonly System.Collections.Generic.Dictionary<string, Core.Sync.FullDownloadProgress> _downloadStates = new();
 
@@ -622,6 +646,190 @@ namespace KeeprawMail.ViewModels
         {
             DownloadService.CancelAll();
             DownloadProgressText = "正在取消完整下载…";
+        }
+
+        /// <summary>状态栏同时显示每个账号的收信状态和 Windows 通知注册失败原因。</summary>
+        private void UpdateAutoReceiveStatusText()
+        {
+            var parts = _autoReceiveStates.Values
+                .OrderBy(x => x.Email, System.StringComparer.OrdinalIgnoreCase)
+                .Select(x =>
+                {
+                    var state = x.State switch
+                    {
+                        Core.Receiving.AutoReceiveState.Online => "在线",
+                        Core.Receiving.AutoReceiveState.Reconnecting => "重连中",
+                        _ => "需要重新授权",
+                    };
+                    if (x.State == Core.Receiving.AutoReceiveState.Online || string.IsNullOrEmpty(x.Error)) return x.Email + "：" + state;
+                    var detail = Core.Sync.DiagnosticLog.Redact(x.Error);
+                    if (detail.Length > 120) detail = detail[..120] + "…";
+                    return x.Email + "：" + state + "（" + detail + "）";
+                }).ToList();
+            if (!string.IsNullOrEmpty(App.NotificationRegistrationError)) parts.Insert(0, App.NotificationRegistrationError!);
+            AutoReceiveStatusText = string.Join("；", parts);
+        }
+
+        /// <summary>启动 / 校对自动收信后台循环；账号删除后停止，新增账号自动开始。自动同步与手动同步共用同一个 SyncService。</summary>
+        private async System.Threading.Tasks.Task EnsureAutoReceiveAsync()
+        {
+            await _autoReceiveGate.WaitAsync();
+            try
+            {
+                await EnsureAutoReceiveCoreAsync();
+            }
+            finally
+            {
+                _autoReceiveGate.Release();
+            }
+        }
+
+        /// <summary>调用者必须持有 _autoReceiveGate；否则并发列表刷新可能创建两个后台服务。</summary>
+        private async System.Threading.Tasks.Task EnsureAutoReceiveCoreAsync()
+        {
+            UpdateAutoReceiveStatusText();
+            if (Accounts.Count == 0)
+            {
+                if (_autoReceiveService != null)
+                {
+                    await _autoReceiveService.DisposeAsync();
+                    _autoReceiveService = null;
+                    _autoReceiveStates.Clear();
+                    UpdateAutoReceiveStatusText();
+                }
+                return;
+            }
+
+            if (_autoReceiveService == null)
+            {
+                var pollMinutes = await App.SettingsService.GetAutoReceivePollMinutesAsync();
+                var service = new Core.Receiving.AutoReceiveService(
+                    OpenAutoReceiveIdleSessionAsync,
+                    SyncAutoReceiveAccountAsync,
+                    new Core.Receiving.AutoReceiveOptions { PollInterval = System.TimeSpan.FromMinutes(pollMinutes) });
+                service.StateChanged += OnAutoReceiveStateChanged;
+                service.NewMailDetected += OnAutoReceiveNewMail;
+                _autoReceiveService = service;
+            }
+
+            var desired = Accounts.Select(a => new { a.Id, a.Email }).ToList();
+            foreach (var account in desired) _autoReceiveService.StartAccount(account.Id, account.Email);
+            foreach (var running in _autoReceiveService.RunningAccountIds)
+                if (!desired.Any(a => a.Id == running)) await _autoReceiveService.StopAccountAsync(running);
+        }
+
+        private async System.Threading.Tasks.Task<Core.Receiving.IImapIdleSession> OpenAutoReceiveIdleSessionAsync(string accountId, System.Threading.CancellationToken ct)
+        {
+            var account = (await _databaseContext.GetAccountsAsync()).FirstOrDefault(a => a.Id == accountId)
+                ?? throw new MailSyncException(SyncStage.ResolveProxy, "找不到该账号（可能已被删除）。");
+            var session = await Services.ImapService.OpenSessionAsync(account, ct);
+            if (session is Core.Receiving.IImapIdleSession idle) return idle;
+            await session.DisposeAsync();
+            throw new NotSupportedException("当前 IMAP 会话实现不支持自动收信等待。");
+        }
+
+        /// <summary>自动收信触发的普通增量同步。连接、文件夹选择与手动同步完全一致，因此游标仍只在账号临界区内推进。</summary>
+        private async System.Threading.Tasks.Task<AccountSyncReport> SyncAutoReceiveAccountAsync(string accountId, System.Threading.CancellationToken ct)
+        {
+            var account = (await _databaseContext.GetAccountsAsync()).FirstOrDefault(a => a.Id == accountId)
+                ?? throw new MailSyncException(SyncStage.ResolveProxy, "找不到该账号（可能已被删除）。");
+            var report = await SyncService.SyncAsync(account.Id, account.Email,
+                async token =>
+                {
+                    var includeAllMail = await App.SettingsService.GetIncludeGmailAllMailAsync(account.Id);
+                    return await Services.ImapService.ConnectForSyncAsync(account, includeAllMail, token);
+                }, null, ct);
+            if (report.Status != AccountSyncStatus.Failed)
+                ScheduleFullDownload(account.Id);
+            if (report.EmailCount > 0 || report.FlagUpdates > 0 || report.RemovedLocal > 0)
+            {
+                void Refresh(object? _) => _ = LoadLocalEmailsAsync(updateStatus: false);
+                if (_uiContext != null) _uiContext.Post(Refresh, null); else Refresh(null);
+            }
+            return report;
+        }
+
+        private void OnAutoReceiveStateChanged(object? sender, Core.Receiving.AutoReceiveAccountStatus status)
+        {
+            void Apply(object? _)
+            {
+                _autoReceiveStates[status.AccountId] = status;
+                foreach (var stopped in _autoReceiveStates.Keys.Where(id => _autoReceiveService?.RunningAccountIds.Contains(id) != true).ToList())
+                    _autoReceiveStates.Remove(stopped);
+                UpdateAutoReceiveStatusText();
+            }
+            if (_uiContext != null) _uiContext.Post(Apply, null); else Apply(null);
+        }
+
+        /// <summary>新邮件通知：先把新邮件完整 .eml 拉到本机以生成摘要；下载失败仍通知发件人和主题，下载错误由状态栏 / 邮件正文页呈现。</summary>
+        private void OnAutoReceiveNewMail(object? sender, Core.Receiving.AutoReceiveNewMailEventArgs args)
+        {
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    var enabled = await App.SettingsService.GetNotificationsEnabledAsync();
+                    if (!enabled) return;
+                    var store = _databaseContext.CreateEmailStore();
+                    var rows = await store.GetByIdsAsync(args.MessageIds, System.Threading.CancellationToken.None);
+                    foreach (var row in rows.Where(r => r.AccountId == args.AccountId && r.Mailbox.Equals("INBOX", System.StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var snippet = row.Snippet;
+                        if (row.BodyState != Core.Storage.MailDownloadState.Complete && row.ImapUid is uint uid)
+                        {
+                            var raw = await RawDownloader.EnsureAsync(
+                                new Core.Sync.RawMessageRequest(row.Id, row.AccountId, row.Mailbox, uid),
+                                System.Threading.CancellationToken.None);
+                            if (raw.Success && !string.IsNullOrEmpty(raw.Snippet)) snippet = raw.Snippet;
+                        }
+                        var sender = string.IsNullOrWhiteSpace(row.SenderName) ? row.SenderAddress : row.SenderName;
+                        Services.WindowsNotificationService.ShowNewMail(row.Id, sender, row.Subject, snippet);
+                    }
+                }
+                catch (System.Exception ex)
+                {
+                    void Show(object? _) => StatusMessage = "新邮件通知失败：" + ex.Message;
+                    if (_uiContext != null) _uiContext.Post(Show, null); else Show(null);
+                }
+            });
+        }
+
+        /// <summary>轮询间隔修改后重建自动收信后台循环。</summary>
+        public async System.Threading.Tasks.Task RestartAutoReceiveAsync()
+        {
+            await _autoReceiveGate.WaitAsync();
+            try
+            {
+                if (_autoReceiveService != null)
+                {
+                    await _autoReceiveService.DisposeAsync();
+                    _autoReceiveService = null;
+                    _autoReceiveStates.Clear();
+                    AutoReceiveStatusText = string.Empty;
+                }
+                await EnsureAutoReceiveCoreAsync();
+            }
+            finally
+            {
+                _autoReceiveGate.Release();
+            }
+        }
+
+        /// <summary>重新授权成功后恢复该账号的自动收信循环。</summary>
+        public async System.Threading.Tasks.Task RestartAutoReceiveAccountAsync(string accountId, string email)
+        {
+            if (_autoReceiveService == null) return;
+            await _autoReceiveService.RestartAccountAsync(accountId, email);
+        }
+
+        /// <summary>窗口真正退出时停止后台 IDLE 连接；最小化到托盘时不调用。</summary>
+        public async System.Threading.Tasks.Task ShutdownAsync()
+        {
+            if (_autoReceiveService != null)
+            {
+                await _autoReceiveService.DisposeAsync();
+                _autoReceiveService = null;
+            }
         }
 
         /// <summary>
