@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using KeeprawMail.ViewModels;
 using KeeprawMail.Models;
+using KeeprawMail.Core.Compose;
 using KeeprawMail.Core.Reading;
 using KeeprawMail.Core.Sync;
 using System;
@@ -21,7 +22,19 @@ namespace KeeprawMail.Views
         // 每个标签页当前的加载任务（关闭标签页时取消不再需要的正文下载）
         private readonly Dictionary<TabViewItem, System.Threading.CancellationTokenSource> _tabLoads = new();
         private const int MaxTabCount = 10;
-        private static readonly string DraftRootPath = System.IO.Path.Combine(Data.AppPaths.Root, "Drafts");
+
+        /// <summary>写信标签页的上下文：账号、回复 / 转发类型、原邮件与正在替换的服务器草稿。</summary>
+        private sealed class ComposeTabState
+        {
+            public required string DraftId { get; init; }
+            public required string AccountId { get; init; }
+            public ComposeKind Kind { get; init; } = ComposeKind.New;
+            public string? OriginalPath { get; init; }
+            public MimeKit.MimeMessage? OriginalMessage { get; init; }
+            public string? ReplaceDraftMailbox { get; init; }
+            public uint? ReplaceDraftUid { get; init; }
+            public System.Threading.SemaphoreSlim SaveLock { get; } = new(1, 1);
+        }
 
         public MailPage()
         {
@@ -197,6 +210,25 @@ namespace KeeprawMail.Views
             }
         }
 
+        /// <summary>发件箱状态入口：列出未完成的邮件与失败原因，可把所有失败重新放回队列。</summary>
+        private async void OutboxButton_Click(object sender, RoutedEventArgs e)
+        {
+            var items = await ViewModel.GetOutboxItemsAsync();
+            var text = items.Count == 0 ? "发件箱是空的。" : string.Join("\n\n", items.Select(item =>
+                $"《{item.Subject}》\n状态：{(item.State == Core.Sending.OutboxState.Failed ? "失败" : "待发送")}"
+                + (item.Error.Length == 0 ? "" : $"\n原因：{item.Error}")));
+            var dialog = new ContentDialog
+            {
+                Title = "发件箱",
+                Content = new ScrollViewer { MaxHeight = 420, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } },
+                PrimaryButtonText = items.Any(x => x.State == Core.Sending.OutboxState.Failed) ? "全部重试" : null,
+                CloseButtonText = "关闭",
+                XamlRoot = this.XamlRoot,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary) await ViewModel.RetryFailedOutboxAsync();
+        }
+
         /// <summary>Ctrl+E：聚焦搜索框并选中已有内容。</summary>
         private void FocusSearch_Invoked(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender, Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
         {
@@ -224,6 +256,12 @@ namespace KeeprawMail.Views
                     _ = ViewModel.MarkAsReadAsync(selectedEmail); // 不阻塞打开本地正文；失败会弹出原因并保持未读
                 }
 
+                if (IsDraftMailbox(selectedEmail.Mailbox))
+                {
+                    await OpenServerDraftAsync(selectedEmail);
+                    return;
+                }
+
                 // 检查是否已打开该邮件的标签页
                 if (_openTabs.ContainsKey(selectedEmail.Id))
                 {
@@ -238,6 +276,62 @@ namespace KeeprawMail.Views
                     await CreateEmailTabAsync(selectedEmail);
                 }
             }
+        }
+
+        private static bool IsDraftMailbox(string mailbox)
+        {
+            var leaf = mailbox.Split('/').LastOrDefault() ?? mailbox;
+            return leaf.Equals("Drafts", StringComparison.OrdinalIgnoreCase) || leaf.Equals("草稿", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>草稿文件夹里的邮件直接回到编辑器；同一份服务器草稿通过 UID 映射替换，不产生多份副本。</summary>
+        private async System.Threading.Tasks.Task OpenServerDraftAsync(EmailMessage email)
+        {
+            var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
+            if (!ensure.Success)
+            {
+                ViewModel.StatusMessage = $"无法打开草稿：完整邮件下载失败：{ensure.Error}";
+                return;
+            }
+            var original = await MimeKit.MimeMessage.LoadAsync(email.BodyLocalPath);
+            var local = LocalMailReader.Extract(original);
+            var body = local.IsHtml ? local.Body : System.Net.WebUtility.HtmlEncode(local.Body).Replace("\n", "<br/>");
+            var draftId = "serverdraft_" + email.AccountId.Replace("-", "") + "_" + (email.ImapUid?.ToString() ?? "local");
+            MimeKit.MimeMessage? threadOriginal = null;
+            var kind = ComposeKind.New;
+            if (!string.IsNullOrEmpty(original.InReplyTo))
+            {
+                threadOriginal = new MimeKit.MimeMessage { MessageId = original.InReplyTo };
+                foreach (var reference in original.References) threadOriginal.References.Add(reference);
+                kind = ComposeKind.Reply;
+            }
+            await CreateComposeTabAsync(
+                original.To.ToString(),
+                original.Cc.ToString(),
+                original.Bcc.ToString(),
+                original.Subject,
+                body,
+                draftId,
+                kind,
+                originalPath: null,
+                initialAttachments: ExtractComposeAttachments(original),
+                originalMessage: threadOriginal,
+                replaceDraftMailbox: email.Mailbox,
+                replaceDraftUid: email.ImapUid,
+                accountId: email.AccountId);
+        }
+
+        private static IReadOnlyList<ComposeAttachment> ExtractComposeAttachments(MimeKit.MimeMessage message)
+        {
+            var result = new List<ComposeAttachment>();
+            foreach (var entity in message.Attachments)
+            {
+                if (entity is not MimeKit.MimePart part || part.Content == null) continue;
+                using var copy = new MemoryStream();
+                part.Content.DecodeTo(copy);
+                result.Add(new ComposeAttachment(part.FileName ?? "attachment", part.ContentType.MimeType, copy.ToArray()));
+            }
+            return result;
         }
 
         /// <summary>
@@ -555,8 +649,7 @@ namespace KeeprawMail.Views
             if (ViewModel.SelectedAccount != null)
             {
                 System.Diagnostics.Debug.WriteLine($"[MailPage] 新建邮件");
-                var draft = await LoadLatestDraftAsync(ViewModel.SelectedAccount.Id);
-                await CreateComposeTabAsync(draft.To, draft.Subject, draft.Body, draft.DraftId);
+                await CreateComposeTabAsync();
             }
         }
 
@@ -642,24 +735,32 @@ namespace KeeprawMail.Views
 
         private async void ReplyButton_Click(object sender, RoutedEventArgs e)
         {
+            await StartReplyAsync(replyAll: false);
+        }
+
+        private async void ReplyAllButton_Click(object sender, RoutedEventArgs e)
+        {
+            await StartReplyAsync(replyAll: true);
+        }
+
+        private async System.Threading.Tasks.Task StartReplyAsync(bool replyAll)
+        {
             if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 回复邮件: {email.Subject}");
                 var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
                 if (!ensure.Success)
                 {
                     ViewModel.StatusMessage = $"无法回复：完整邮件下载失败：{ensure.Error}";
                     return;
                 }
-                var local = await LocalMailReader.LoadAsync(email.BodyLocalPath);
+                var original = await MimeKit.MimeMessage.LoadAsync(email.BodyLocalPath);
+                var local = LocalMailReader.Extract(original);
                 var body = local.IsHtml ? local.Body : System.Net.WebUtility.HtmlEncode(local.Body).Replace("\n", "<br/>");
-
-                // 构建引用原文
-                var quotedBody = $"<br><br><br><hr><p><b>原始邮件</b></p><p><b>发件人:</b> {email.SenderName} &lt;{email.SenderAddress}&gt;</p><p><b>日期:</b> {email.FullDateTooltip}</p><p><b>主题:</b> {email.Subject}</p><br>{body}";
-                
-                var subject = email.Subject.StartsWith("Re:") ? email.Subject : "Re: " + email.Subject;
-                
-                await CreateComposeTabAsync(email.SenderAddress, subject, quotedBody);
+                var quotedBody = $"<br><br><br><hr><p><b>原始邮件</b></p><p><b>发件人:</b> {System.Net.WebUtility.HtmlEncode(email.SenderName)} &lt;{System.Net.WebUtility.HtmlEncode(email.SenderAddress)}&gt;</p><p><b>日期:</b> {System.Net.WebUtility.HtmlEncode(email.FullDateTooltip)}</p><p><b>主题:</b> {System.Net.WebUtility.HtmlEncode(email.Subject)}</p><br>{body}";
+                var subject = email.Subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) ? email.Subject : "Re: " + email.Subject;
+                var (to, cc) = MailComposer.ReplyRecipients(original, ViewModel.SelectedAccount.Email, replyAll);
+                await CreateComposeTabAsync(to, cc, "", subject, quotedBody,
+                    kind: replyAll ? ComposeKind.ReplyAll : ComposeKind.Reply, originalPath: email.BodyLocalPath);
             }
         }
 
@@ -667,7 +768,6 @@ namespace KeeprawMail.Views
         {
             if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 转发邮件: {email.Subject}");
                 var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
                 if (!ensure.Success)
                 {
@@ -676,13 +776,9 @@ namespace KeeprawMail.Views
                 }
                 var local = await LocalMailReader.LoadAsync(email.BodyLocalPath);
                 var body = local.IsHtml ? local.Body : System.Net.WebUtility.HtmlEncode(local.Body).Replace("\n", "<br/>");
-
-                // 构建转发内容
-                var forwardedBody = $"<br><br><br><hr><p><b>转发邮件</b></p><p><b>发件人:</b> {email.SenderName} &lt;{email.SenderAddress}&gt;</p><p><b>日期:</b> {email.FullDateTooltip}</p><p><b>主题:</b> {email.Subject}</p><br>{body}";
-                
-                var subject = email.Subject.StartsWith("Fwd:") ? email.Subject : "Fwd: " + email.Subject;
-                
-                await CreateComposeTabAsync("", subject, forwardedBody);
+                var forwardedBody = $"<br><br><br><hr><p><b>转发邮件</b></p><p><b>发件人:</b> {System.Net.WebUtility.HtmlEncode(email.SenderName)} &lt;{System.Net.WebUtility.HtmlEncode(email.SenderAddress)}&gt;</p><p><b>日期:</b> {System.Net.WebUtility.HtmlEncode(email.FullDateTooltip)}</p><p><b>主题:</b> {System.Net.WebUtility.HtmlEncode(email.Subject)}</p><br>{body}";
+                var subject = email.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? email.Subject : "Fwd: " + email.Subject;
+                await CreateComposeTabAsync("", "", "", subject, forwardedBody, kind: ComposeKind.Forward, originalPath: email.BodyLocalPath);
             }
         }
 
@@ -693,331 +789,296 @@ namespace KeeprawMail.Views
         }
 
         /// <summary>
-        /// 创建撰写邮件标签页
+        /// 创建撰写邮件标签页。编辑器只负责界面；组信、草稿与发件箱逻辑都在 Core。
         /// </summary>
-        private async System.Threading.Tasks.Task CreateComposeTabAsync(string? to = null, string? subject = null, string? body = null, string? draftId = null)
+        private async System.Threading.Tasks.Task CreateComposeTabAsync(
+            string? to = null,
+            string? cc = null,
+            string? bcc = null,
+            string? subject = null,
+            string? body = null,
+            string? draftId = null,
+            ComposeKind kind = ComposeKind.New,
+            string? originalPath = null,
+            IReadOnlyList<ComposeAttachment>? initialAttachments = null,
+            MimeKit.MimeMessage? originalMessage = null,
+            string? replaceDraftMailbox = null,
+            uint? replaceDraftUid = null,
+            string? accountId = null)
         {
-            System.Diagnostics.Debug.WriteLine($"[MailPage] 创建撰写邮件标签页: To={to}, Subject={subject}");
+            var account = accountId == null ? ViewModel.SelectedAccount : ViewModel.Accounts.FirstOrDefault(a => a.Id == accountId);
+            if (account == null) return;
             draftId ??= "draft_" + Guid.NewGuid().ToString("N");
+            foreach (var existing in EmailTabView.TabItems.OfType<TabViewItem>())
+            {
+                if (ComposeState(existing)?.DraftId == draftId)
+                {
+                    EmailTabView.SelectedItem = existing;
+                    return;
+                }
+            }
+            var state = new ComposeTabState
+            {
+                DraftId = draftId,
+                AccountId = account.Id,
+                Kind = kind,
+                OriginalPath = originalPath,
+                OriginalMessage = originalMessage,
+                ReplaceDraftMailbox = replaceDraftMailbox,
+                ReplaceDraftUid = replaceDraftUid,
+            };
 
-            // 创建 WebView2
             var webView = new WebView2
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch
             };
-
-            // 创建标签页内容容器
             var tabContent = new Grid
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch
             };
             tabContent.Children.Add(webView);
-
-            // 创建标签页
             var tabItem = new TabViewItem
             {
                 Header = string.IsNullOrEmpty(subject) ? "新邮件" : TruncateString(subject, 30),
                 Content = tabContent,
-                Tag = draftId, // 草稿 ID
+                Tag = state,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Edit }
             };
-
-            // 添加到 TabView
             EmailTabView.TabItems.Add(tabItem);
             EmailTabView.SelectedItem = tabItem;
-
-            // 显示 TabView
             PlaceholderText.Visibility = Visibility.Collapsed;
             EmailTabView.Visibility = Visibility.Visible;
             EmailTabView.UpdateLayout();
 
-            // 初始化 WebView2
             try
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 开始初始化 WebView2");
                 await webView.EnsureCoreWebView2Async();
-                System.Diagnostics.Debug.WriteLine($"[MailPage] WebView2 初始化成功");
-
-                // 订阅消息事件
                 webView.WebMessageReceived += async (s, e) =>
                 {
                     await HandleWebViewMessage(e.WebMessageAsJson, tabItem, webView);
                 };
-
-                // 加载 ComposeTab.html
                 var htmlPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ComposeTab.html");
-                if (System.IO.File.Exists(htmlPath))
+                if (!System.IO.File.Exists(htmlPath))
                 {
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 加载编辑器: {htmlPath}");
-                    webView.Source = new Uri(htmlPath);
-
-                    // 等待页面加载完成后发送初始化数据
-                    webView.NavigationCompleted += async (s, args) =>
+                    ViewModel.StatusMessage = "写信编辑器文件不存在。";
+                    return;
+                }
+                webView.Source = new Uri(htmlPath);
+                webView.NavigationCompleted += async (s, args) =>
+                {
+                    if (!args.IsSuccess) return;
+                    await System.Threading.Tasks.Task.Delay(300);
+                    var suggestions = await new Data.DatabaseContext().CreateEmailStore().GetAddressSuggestionsAsync(account.Id);
+                    var attachmentArray = new System.Text.Json.Nodes.JsonArray();
+                    if (initialAttachments != null)
                     {
-                        if (args.IsSuccess)
+                        foreach (var attachment in initialAttachments)
                         {
-                            System.Diagnostics.Debug.WriteLine($"[MailPage] 页面加载完成，发送初始化数据");
-                            
-                            // 等待一小段时间确保 JavaScript 完全加载
-                            await System.Threading.Tasks.Task.Delay(500);
-
-                            // Native AOT 下禁用了基于反射的 JSON 序列化（匿名类型会在运行时抛异常），改用 JsonObject
-                            var initData = new System.Text.Json.Nodes.JsonObject
+                            attachmentArray.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
                             {
-                                ["type"] = "init",
-                                ["data"] = new System.Text.Json.Nodes.JsonObject
-                                {
-                                    ["draftId"] = draftId,
-                                    ["to"] = to ?? "",
-                                    ["subject"] = subject ?? "",
-                                    ["body"] = body ?? ""
-                                }
-                            };
-
-                            var json = initData.ToJsonString();
-                            webView.CoreWebView2.PostWebMessageAsJson(json);
-                            System.Diagnostics.Debug.WriteLine($"[MailPage] 初始化数据已发送: {json}");
+                                ["name"] = attachment.FileName,
+                                ["type"] = attachment.ContentType,
+                                ["size"] = attachment.Content.LongLength,
+                                ["data"] = Convert.ToBase64String(attachment.Content),
+                            });
+                        }
+                    }
+                    var suggestionArray = new System.Text.Json.Nodes.JsonArray();
+                    foreach (var suggestion in suggestions) suggestionArray.Add((System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(suggestion)!);
+                    var initData = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["type"] = "init",
+                        ["data"] = new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["draftId"] = draftId,
+                            ["to"] = to ?? "",
+                            ["cc"] = cc ?? "",
+                            ["bcc"] = bcc ?? "",
+                            ["subject"] = subject ?? "",
+                            ["body"] = body ?? "",
+                            ["attachments"] = attachmentArray,
+                            ["addressSuggestions"] = suggestionArray,
                         }
                     };
-                }
-                else
-                {
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 编辑器文件未找到: {htmlPath}");
-                }
+                    webView.CoreWebView2.PostWebMessageAsJson(initData.ToJsonString());
+                };
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ WebView2 初始化失败: {ex.Message}");
+                ViewModel.StatusMessage = $"写信编辑器初始化失败：{ex.Message}";
             }
         }
 
+        private static ComposeTabState? ComposeState(TabViewItem tabItem) => tabItem.Tag as ComposeTabState;
+
         /// <summary>
-        /// 处理来自 WebView2 的消息
+        /// 处理来自 WebView2 的消息。发送先入本地发件箱；后台联网失败不会丢掉邮件。
         /// </summary>
         private async System.Threading.Tasks.Task HandleWebViewMessage(string jsonMessage, TabViewItem tabItem, WebView2 webView)
         {
             try
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] 收到 WebView2 消息: {jsonMessage}");
-
                 var message = System.Text.Json.JsonDocument.Parse(jsonMessage);
                 var type = message.RootElement.GetProperty("type").GetString();
+                var state = ComposeState(tabItem);
+                if (state == null) return;
 
                 if (type == "send")
                 {
-                    // 发送邮件
                     var data = message.RootElement.GetProperty("data");
-                    var to = data.GetProperty("to").GetString();
-                    var subject = data.GetProperty("subject").GetString();
-                    var bodyHtml = data.GetProperty("body").GetString();
-
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 准备发送邮件: To={to}, Subject={subject}");
-
-                    if (ViewModel.SelectedAccount == null)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 未选择账号");
-                        await SendResultToWebView(webView, false, "未选择发送账号");
-                        return;
-                    }
-
                     try
                     {
-                        // 构建邮件
-                        var mimeMessage = new MimeKit.MimeMessage();
-                        mimeMessage.From.Add(new MimeKit.MailboxAddress(ViewModel.SelectedAccount.Email, ViewModel.SelectedAccount.Email));
-                        mimeMessage.To.Add(MimeKit.MailboxAddress.Parse(to));
-                        mimeMessage.Subject = subject;
-
-                        var builder = new MimeKit.BodyBuilder
-                        {
-                            HtmlBody = bodyHtml,
-                            TextBody = "Please use an HTML-capable mail client to view this message."
-                        };
-                        mimeMessage.Body = builder.ToMessageBody();
-
-                        // 发送邮件
-                        using (var smtp = new Services.SmtpService())
-                        {
-                            await smtp.SendEmailAsync(ViewModel.SelectedAccount, mimeMessage);
-                        }
-
-                        System.Diagnostics.Debug.WriteLine("[MailPage] Email sent successfully");
-                        
-                        // 通知 WebView2 发送成功
+                        var (account, mimeMessage) = await BuildMimeMessageAsync(state, data, requireRecipient: true, includeSignature: true);
+                        await ViewModel.EnqueueOutgoingAsync(account, mimeMessage);
+                        await DeleteComposeDraftAsync(state);
                         await SendResultToWebView(webView, true, "");
-
-                        await DeleteDraftAsync(tabItem.Tag as string);
-
-                        // 关闭标签页
-                        EmailTabView.TabItems.Remove(tabItem);
-
-                        // 如果没有标签页了，显示占位符
-                        if (EmailTabView.TabItems.Count == 0)
-                        {
-                            EmailTabView.Visibility = Visibility.Collapsed;
-                            PlaceholderText.Visibility = Visibility.Visible;
-                        }
+                        CloseComposeTab(tabItem);
                     }
                     catch (Exception ex)
                     {
-                        System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 邮件发送失败: {ex.Message}");
                         await SendResultToWebView(webView, false, ex.Message);
                     }
                 }
                 else if (type == "cancel")
                 {
-                    // 取消撰写，关闭标签页
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 取消撰写邮件");
-                    await DeleteDraftAsync(tabItem.Tag as string);
-                    EmailTabView.TabItems.Remove(tabItem);
-
-                    if (EmailTabView.TabItems.Count == 0)
-                    {
-                        EmailTabView.Visibility = Visibility.Collapsed;
-                        PlaceholderText.Visibility = Visibility.Visible;
-                    }
-                }
-                else if (type == "ready")
-                {
-                    // 页面准备就绪
-                    System.Diagnostics.Debug.WriteLine($"[MailPage] 编辑器准备就绪");
+                    await DeleteComposeDraftAsync(state);
+                    CloseComposeTab(tabItem);
                 }
                 else if (type == "autosave")
                 {
                     var data = message.RootElement.GetProperty("data");
-                    var draftId = data.TryGetProperty("draftId", out var draftIdElement)
-                        ? draftIdElement.GetString()
-                        : tabItem.Tag as string;
-                    var to = data.GetProperty("to").GetString() ?? "";
-                    var subject = data.GetProperty("subject").GetString() ?? "";
-                    var bodyHtml = data.GetProperty("body").GetString() ?? "";
-
-                    await SaveDraftAsync(draftId, to, subject, bodyHtml);
+                    await SaveServerDraftAsync(state, data);
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[MailPage] ✗ 处理 WebView2 消息失败: {ex.Message}");
+                ViewModel.StatusMessage = $"写信操作失败：{ex.Message}";
+                DiagnosticLog.Write("compose", $"webview message failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// 保存当前撰写内容到本地草稿目录。
-        /// </summary>
-        private async System.Threading.Tasks.Task SaveDraftAsync(string? draftId, string to, string subject, string bodyHtml)
+        private void CloseComposeTab(TabViewItem tabItem)
         {
-            if (ViewModel.SelectedAccount == null || string.IsNullOrWhiteSpace(draftId))
+            EmailTabView.TabItems.Remove(tabItem);
+            if (EmailTabView.TabItems.Count == 0)
             {
-                return;
+                EmailTabView.Visibility = Visibility.Collapsed;
+                PlaceholderText.Visibility = Visibility.Visible;
             }
+        }
 
-            if (string.IsNullOrWhiteSpace(to) && string.IsNullOrWhiteSpace(subject) && string.IsNullOrWhiteSpace(bodyHtml))
+        private AccountProfile? AccountFor(ComposeTabState state) =>
+            ViewModel.Accounts.FirstOrDefault(a => a.Id == state.AccountId) ?? ViewModel.SelectedAccount;
+
+        private async System.Threading.Tasks.Task<(AccountProfile Account, MimeKit.MimeMessage Message)> BuildMimeMessageAsync(
+            ComposeTabState state,
+            System.Text.Json.JsonElement data,
+            bool requireRecipient,
+            bool includeSignature)
+        {
+            var account = AccountFor(state) ?? throw new InvalidOperationException("找不到写信账号。");
+            MimeKit.MimeMessage? original = state.OriginalMessage;
+            if (original == null && !string.IsNullOrEmpty(state.OriginalPath) && System.IO.File.Exists(state.OriginalPath))
+                original = await MimeKit.MimeMessage.LoadAsync(state.OriginalPath);
+
+            var message = MailComposer.Build(new ComposeRequest(
+                account.Email,
+                account.DisplayName,
+                includeSignature ? account.Signature : null,
+                JsonString(data, "to"),
+                JsonString(data, "cc"),
+                JsonString(data, "bcc"),
+                JsonString(data, "subject"),
+                JsonString(data, "body"),
+                ReadAttachments(data),
+                original,
+                state.Kind,
+                requireRecipient));
+            return (account, message);
+        }
+
+        private static string JsonString(System.Text.Json.JsonElement data, string name) =>
+            data.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
+
+        private static IReadOnlyList<ComposeAttachment> ReadAttachments(System.Text.Json.JsonElement data)
+        {
+            if (!data.TryGetProperty("attachments", out var array) || array.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return Array.Empty<ComposeAttachment>();
+            var result = new List<ComposeAttachment>();
+            foreach (var item in array.EnumerateArray())
             {
-                return;
+                var name = JsonString(item, "name");
+                var type = JsonString(item, "type");
+                var base64 = JsonString(item, "data");
+                if (name.Length == 0 || base64.Length == 0) continue;
+                result.Add(new ComposeAttachment(name, type.Length == 0 ? "application/octet-stream" : type, Convert.FromBase64String(base64)));
             }
-
-            var draftFolder = GetDraftFolderPath(ViewModel.SelectedAccount.Id, draftId);
-            System.IO.Directory.CreateDirectory(draftFolder);
-
-            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(draftFolder, "to.txt"), to);
-            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(draftFolder, "subject.txt"), subject);
-            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(draftFolder, "body.html"), bodyHtml);
-            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(draftFolder, "updated.txt"), DateTimeOffset.Now.ToString("o"));
+            return result;
         }
 
-        /// <summary>
-        /// 读取当前账号最近一份未完成草稿。
-        /// </summary>
-        private async System.Threading.Tasks.Task<(string? DraftId, string? To, string? Subject, string? Body)> LoadLatestDraftAsync(string accountId)
+        private static bool HtmlHasNoVisibleText(string html)
         {
-            var accountDraftFolder = System.IO.Path.Combine(DraftRootPath, ToSafePathSegment(accountId));
-            if (!System.IO.Directory.Exists(accountDraftFolder))
+            return string.IsNullOrWhiteSpace(System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", ""));
+        }
+
+        /// <summary>草稿先写本机 .eml，再 APPEND 到服务器 Drafts；旧服务器草稿被替换，不是只保留最近一份本机文件。</summary>
+        private async System.Threading.Tasks.Task SaveServerDraftAsync(ComposeTabState state, System.Text.Json.JsonElement data)
+        {
+            if (!await state.SaveLock.WaitAsync(0)) return;
+            try
             {
-                return (null, null, null, null);
+                if (JsonString(data, "to").Length == 0 && JsonString(data, "cc").Length == 0 && JsonString(data, "bcc").Length == 0
+                    && JsonString(data, "subject").Length == 0 && HtmlHasNoVisibleText(JsonString(data, "body")) && ReadAttachments(data).Count == 0)
+                    return;
+                var (account, mimeMessage) = await BuildMimeMessageAsync(state, data, requireRecipient: false, includeSignature: false);
+                var service = new ServerDraftService(new ComposeDraftStore(new Data.DatabaseContext().ConnectionString), Data.AppPaths.Root);
+                await service.SaveAsync(state.DraftId, account.Id, mimeMessage,
+                    ct => Services.ImapService.OpenSessionAsync(account, ct),
+                    System.Threading.CancellationToken.None,
+                    state.ReplaceDraftMailbox,
+                    state.ReplaceDraftUid);
             }
-
-            var latestDraftFolder = System.IO.Directory.GetDirectories(accountDraftFolder)
-                .OrderByDescending(GetDraftUpdatedTime)
-                .FirstOrDefault();
-
-            if (latestDraftFolder == null)
+            catch (Exception ex)
             {
-                return (null, null, null, null);
+                ViewModel.StatusMessage = $"草稿同步失败（本机内容仍在）：{ex.Message}";
+                DiagnosticLog.Write("compose", $"draft sync failed: {ex.GetType().Name}: {ex.Message}");
             }
-
-            var draftId = System.IO.Path.GetFileName(latestDraftFolder);
-            var to = await ReadDraftPartAsync(latestDraftFolder, "to.txt");
-            var subject = await ReadDraftPartAsync(latestDraftFolder, "subject.txt");
-            var body = await ReadDraftPartAsync(latestDraftFolder, "body.html");
-            return (draftId, to, subject, body);
-        }
-
-        /// <summary>
-        /// 发送成功或明确取消后删除对应草稿。
-        /// </summary>
-        private System.Threading.Tasks.Task DeleteDraftAsync(string? draftId)
-        {
-            if (string.IsNullOrWhiteSpace(draftId) || !System.IO.Directory.Exists(DraftRootPath))
+            finally
             {
-                return System.Threading.Tasks.Task.CompletedTask;
+                state.SaveLock.Release();
             }
+        }
 
-            foreach (var accountDraftFolder in System.IO.Directory.GetDirectories(DraftRootPath))
+        /// <summary>发送入队或用户明确取消后删除本地草稿映射；若服务器草稿 UID 已知，也永久删除服务器草稿。</summary>
+        private async System.Threading.Tasks.Task DeleteComposeDraftAsync(ComposeTabState state)
+        {
+            var account = AccountFor(state);
+            var db = new Data.DatabaseContext();
+            var store = new ComposeDraftStore(db.ConnectionString);
+            var service = new ServerDraftService(store, Data.AppPaths.Root);
+            var record = await store.GetAsync(state.DraftId);
+            var mailbox = record?.ServerMailbox ?? state.ReplaceDraftMailbox;
+            var uid = record?.ServerUid ?? state.ReplaceDraftUid;
+            await service.DeleteLocalAsync(state.DraftId);
+            if (account == null || mailbox == null || uid == null) return;
+            try
             {
-                var draftFolder = System.IO.Path.Combine(accountDraftFolder, ToSafePathSegment(draftId));
-                if (System.IO.Directory.Exists(draftFolder))
-                {
-                    System.IO.Directory.Delete(draftFolder, true);
-                }
+                await using var session = await Services.ImapService.OpenSessionAsync(account);
+                await session.PermanentlyDeleteMessagesAsync(mailbox, new[] { uid.Value }, System.Threading.CancellationToken.None);
             }
-
-            return System.Threading.Tasks.Task.CompletedTask;
-        }
-
-        /// <summary>
-        /// 拼出某个账号下某份草稿的本地目录。
-        /// </summary>
-        private static string GetDraftFolderPath(string accountId, string draftId)
-        {
-            return System.IO.Path.Combine(DraftRootPath, ToSafePathSegment(accountId), ToSafePathSegment(draftId));
-        }
-
-        /// <summary>
-        /// 读取草稿的一个组成部分。
-        /// </summary>
-        private static async System.Threading.Tasks.Task<string> ReadDraftPartAsync(string draftFolder, string fileName)
-        {
-            var path = System.IO.Path.Combine(draftFolder, fileName);
-            return System.IO.File.Exists(path) ? await System.IO.File.ReadAllTextAsync(path) : "";
-        }
-
-        /// <summary>
-        /// 获取草稿更新时间，用于恢复最近编辑的草稿。
-        /// </summary>
-        private static DateTime GetDraftUpdatedTime(string draftFolder)
-        {
-            var updatedPath = System.IO.Path.Combine(draftFolder, "updated.txt");
-            return System.IO.File.Exists(updatedPath)
-                ? System.IO.File.GetLastWriteTimeUtc(updatedPath)
-                : System.IO.Directory.GetLastWriteTimeUtc(draftFolder);
-        }
-
-        /// <summary>
-        /// 清理路径片段中的非法字符。
-        /// </summary>
-        private static string ToSafePathSegment(string value)
-        {
-            var invalidChars = System.IO.Path.GetInvalidFileNameChars();
-            var safeChars = value.Select(ch => invalidChars.Contains(ch) ? '_' : ch).ToArray();
-            return new string(safeChars);
+            catch (Exception ex)
+            {
+                ViewModel.StatusMessage = $"删除服务器草稿失败：{ex.Message}";
+                DiagnosticLog.Write("compose", $"delete server draft failed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         /// <summary>
         /// 向 WebView2 发送发送结果
         /// </summary>
-        private async System.Threading.Tasks.Task SendResultToWebView(WebView2 webView, bool success, string error)
+        private System.Threading.Tasks.Task SendResultToWebView(WebView2 webView, bool success, string error)
         {
             // Native AOT 安全：不使用反射序列化匿名类型
             var resultData = new System.Text.Json.Nodes.JsonObject
@@ -1032,6 +1093,7 @@ namespace KeeprawMail.Views
 
             var json = resultData.ToJsonString();
             webView.CoreWebView2.PostWebMessageAsJson(json);
+            return System.Threading.Tasks.Task.CompletedTask;
         }
     }
 }

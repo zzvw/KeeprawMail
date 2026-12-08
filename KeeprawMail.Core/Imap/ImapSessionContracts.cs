@@ -83,6 +83,9 @@ public interface IImapMailSession : IAsyncDisposable
     /// <summary>服务器支持 UIDPLUS；移动 / 永久删除必须有它才能可靠维护本地 UID 索引并只清除指定 UID。</summary>
     bool SupportsUidPlus { get; }
 
+    /// <summary>把一封完整邮件追加到服务器文件夹；服务器支持 UIDPLUS 时返回新 UID，否则返回 null。</summary>
+    Task<uint?> AppendMessageAsync(string mailboxName, MimeKit.MimeMessage message, bool seen, CancellationToken ct);
+
     /// <summary>发现服务器文件夹及废纸篓 / 归档角色；用于邮件操作，不影响同步只读路径。</summary>
     Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct);
 

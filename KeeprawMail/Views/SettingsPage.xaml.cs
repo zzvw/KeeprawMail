@@ -307,6 +307,43 @@ namespace KeeprawMail.Views
             }
         }
 
+        /// <summary>编辑发件人显示名和签名；只更新账号资料，不碰凭据。</summary>
+        private async void EditIdentity_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string accountId) return;
+            var dbContext = new Data.DatabaseContext();
+            var account = (await dbContext.GetAccountsAsync()).FirstOrDefault(a => a.Id == accountId);
+            if (account == null) return;
+
+            var displayName = new TextBox { Header = "发件人显示名（可为空）", Text = account.DisplayName };
+            var signature = new TextBox
+            {
+                Header = "签名（纯文本，发送时追加在正文末尾）",
+                Text = account.Signature,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 100,
+            };
+            var panel = new StackPanel { Spacing = 12, MinWidth = 380 };
+            panel.Children.Add(displayName);
+            panel.Children.Add(signature);
+            var dialog = new ContentDialog
+            {
+                Title = $"写信资料：{account.Email}",
+                Content = panel,
+                PrimaryButtonText = "保存",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            account.DisplayName = displayName.Text.Trim();
+            account.Signature = signature.Text;
+            await dbContext.SaveAccountAsync(account);
+            await LoadAccountsAsync();
+            await ShowSuccessDialog("保存成功", "发件人显示名和签名已保存。");
+        }
+
         /// <summary>
         /// 编辑账号代理按钮点击事件
         /// </summary>

@@ -75,7 +75,7 @@ public class LegacyUpgradeTests : IDisposable
         await _db.Repo.EnsureSchemaAsync(); // 迁移可重复执行
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version")); // v2 → 当前版本（v9：完整正文搜索索引 + 本地导入邮件标记 + 文件夹目录）
-        Assert.Equal(9, MailStoreSchema.SchemaVersion);
+        Assert.Equal(10, MailStoreSchema.SchemaVersion);
         Assert.Equal(5, await _db.ScalarAsync("SELECT COUNT(*) FROM Emails"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM Accounts"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState"));
@@ -152,10 +152,14 @@ public class LegacyUpgradeTests : IDisposable
         await using (var s = server.CreateSession()) await _db.Engine().SyncAsync(s, "other", "INBOX");
         await _db.Emails.SyncMailboxCatalogAsync("acc", new[] { new KeeprawMail.Core.Imap.RemoteMailboxInfo("INBOX", KeeprawMail.Core.Imap.RemoteMailboxRole.Inbox) });
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM Mailboxes WHERE AccountId = 'acc'"));
+        await _db.ExecAsync("INSERT INTO OutgoingMessages (Id,AccountId,MimePath,ToText,CcText,Subject,State,SmtpDone,AppendDone,CreatedAt,UpdatedAt) VALUES ('out','acc','x.eml','t','','s',0,0,0,'2026-01-01','2026-01-01')");
+        await _db.ExecAsync("INSERT INTO ComposeDrafts (Id,AccountId,MimePath,UpdatedAt) VALUES ('draft','acc','d.eml','2026-01-01')");
 
         var result = await _db.Repo.DeleteAsync("acc", _db.Cache);
         Assert.True(result.FullyCleaned);
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM Mailboxes WHERE AccountId = 'acc'"));
+        Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM OutgoingMessages WHERE AccountId = 'acc'"));
+        Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM ComposeDrafts WHERE AccountId = 'acc'"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState WHERE AccountId = 'acc'"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM MailboxSyncState WHERE AccountId = 'other'"));
         Assert.Equal(0, await _db.ScalarAsync("SELECT COUNT(*) FROM Accounts WHERE Id = 'acc'"));

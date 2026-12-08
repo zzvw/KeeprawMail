@@ -36,6 +36,7 @@ namespace KeeprawMail.ViewModels
             
             // 从数据库加载邮件；同时启动完整正文索引后台队列（迁移 / 新邮件 / 新下载都会经过这个队列）
             StartSearchIndexer();
+            _ = InitializeOutboxAsync();
             _ = LoadLocalEmailsAsync();
         }
 
@@ -100,6 +101,14 @@ namespace KeeprawMail.ViewModels
 
         [ObservableProperty]
         private bool isDownloadPaused;
+
+        [ObservableProperty]
+        private string outboxStatusText = string.Empty;
+
+        public Microsoft.UI.Xaml.Visibility OutboxStatusVisibility =>
+            string.IsNullOrEmpty(OutboxStatusText) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+
+        partial void OnOutboxStatusTextChanged(string value) => OnPropertyChanged(nameof(OutboxStatusVisibility));
 
         /// <summary>
         /// 从数据库重新加载账号与当前列表：默认首页时加载统一收件箱；搜索状态下保留搜索关键词并重新执行本地搜索（不会悄悄跳回收件箱）。
@@ -1041,6 +1050,101 @@ namespace KeeprawMail.ViewModels
         {
             if (email == null || email.IsRead) return;
             await SetMessagesReadAsync(new System.Collections.Generic.List<EmailMessage> { email }, read: true);
+        }
+
+        // ---- 本地发件箱队列（实现见 KeeprawMail.Core.Sending.OutboxService）----
+
+        private Core.Sending.OutboxService? _outboxService;
+        private readonly System.Threading.SemaphoreSlim _outboxProcessLock = new(1, 1);
+
+        private Core.Sending.OutboxService OutboxService => _outboxService ??= new Core.Sending.OutboxService(
+            new Core.Sending.OutboxStore(_databaseContext.ConnectionString), Data.AppPaths.Root);
+
+        private async System.Threading.Tasks.Task InitializeOutboxAsync()
+        {
+            try
+            {
+                await OutboxService.RecoverInterruptedAsync();
+                await RefreshOutboxStatusAsync();
+                _ = ProcessOutboxAsync();
+            }
+            catch (System.Exception ex)
+            {
+                StatusMessage = $"恢复发件箱失败：{ex.Message}";
+                DiagnosticLog.Write("outbox", $"recover failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        /// <summary>写信点击发送后先完整入队；只有入队成功后界面才关闭标签页。后台随后按账号串行发送。</summary>
+        public async System.Threading.Tasks.Task<Core.Sending.OutboxItem> EnqueueOutgoingAsync(AccountProfile account, MimeKit.MimeMessage message, System.Threading.CancellationToken ct = default)
+        {
+            var item = await OutboxService.EnqueueAsync(account.Id, message, ct);
+            await RefreshOutboxStatusAsync();
+            _ = ProcessOutboxAsync();
+            return item;
+        }
+
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Core.Sending.OutboxItem>> GetOutboxItemsAsync() =>
+            OutboxService.ListAsync(null, System.Threading.CancellationToken.None);
+
+        public async System.Threading.Tasks.Task RetryFailedOutboxAsync()
+        {
+            var failed = (await OutboxService.ListAsync()).Where(x => x.State == Core.Sending.OutboxState.Failed).ToList();
+            foreach (var item in failed) await OutboxService.RetryAsync(item.Id);
+            await RefreshOutboxStatusAsync();
+            _ = ProcessOutboxAsync();
+        }
+
+        /// <summary>处理全部账号队列。SMTP 成功后立即持久化 SmtpDone，随后 APPEND 失败时重试不会重发。</summary>
+        public async System.Threading.Tasks.Task ProcessOutboxAsync()
+        {
+            if (!await _outboxProcessLock.WaitAsync(0)) return;
+            try
+            {
+                var queued = await OutboxService.ListAsync();
+                foreach (var group in queued.GroupBy(x => x.AccountId))
+                {
+                    var account = (await _databaseContext.GetAccountsAsync()).FirstOrDefault(a => a.Id == group.Key);
+                    if (account == null) continue;
+                    await _accountCriticalSection.RunAsync(account.Id, async ct =>
+                    {
+                        return await OutboxService.ProcessAsync(account.Id,
+                            _ => System.Threading.Tasks.Task.FromResult<Core.Sending.IMimeMailSender>(new SmtpMailSender(account)),
+                            async cct => await OpenAccountSessionAsync(account.Id, cct),
+                            account.Provider == EmailProvider.Gmail,
+                            ct);
+                    });
+                }
+            }
+            catch (System.Exception ex)
+            {
+                StatusMessage = $"处理发件箱失败：{ex.Message}";
+                DiagnosticLog.Write("outbox", $"process failed: {ex.GetType().Name}: {ex.Message}");
+            }
+            finally
+            {
+                _outboxProcessLock.Release();
+                await RefreshOutboxStatusAsync();
+            }
+        }
+
+        private async System.Threading.Tasks.Task RefreshOutboxStatusAsync()
+        {
+            var queued = await OutboxService.ListAsync();
+            var failed = queued.Count(x => x.State == Core.Sending.OutboxState.Failed);
+            var sending = queued.Count(x => x.State != Core.Sending.OutboxState.Failed);
+            OutboxStatusText = queued.Count == 0 ? string.Empty
+                : failed > 0 ? $"发件箱：{queued.Count} 封未完成，{failed} 封失败"
+                : $"发件箱：{sending} 封待发送";
+        }
+
+        private sealed class SmtpMailSender(AccountProfile account) : Core.Sending.IMimeMailSender
+        {
+            public async System.Threading.Tasks.Task SendAsync(MimeKit.MimeMessage message, System.Threading.CancellationToken ct)
+            {
+                using var smtp = new Services.SmtpService();
+                await smtp.SendEmailAsync(account, message, ct);
+            }
         }
 
         /// <summary>

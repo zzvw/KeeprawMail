@@ -104,17 +104,23 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
 
     public Message Append(string mailbox, MimeMessage mime, bool seen = false, bool flagged = false)
     {
+        var ms = new MemoryStream();
+        mime.WriteTo(FormatOptions.Default.Clone().WithDos(), ms);
+        return AppendRaw(mailbox, ms.ToArray(), seen, flagged);
+    }
+
+    /// <summary>IMAP APPEND 收到的原始字节落进文件夹；客户端随后看到的就是这同一份字节。</summary>
+    public Message AppendRaw(string mailbox, byte[] raw, bool seen = false, bool flagged = false)
+    {
         lock (_gate)
         {
             var mb = Mailboxes[mailbox];
-            var ms = new MemoryStream();
-            mime.WriteTo(FormatOptions.Default.Clone().WithDos(), ms);
-            var raw = ms.ToArray();
+            var parsed = MimeMessage.Load(new MemoryStream(raw));
             var m = new Message
             {
-                Uid = mb.UidNext++, Mime = mime, Seen = seen, Flagged = flagged, ModSeq = ++mb.HighestModSeq,
-                InternalDate = mime.Date == DateTimeOffset.MinValue ? DateTimeOffset.UnixEpoch : mime.Date,
-                Raw = raw, Parsed = MimeMessage.Load(new MemoryStream(raw)),
+                Uid = mb.UidNext++, Mime = parsed, Seen = seen, Flagged = flagged, ModSeq = ++mb.HighestModSeq,
+                InternalDate = parsed.Date == DateTimeOffset.MinValue ? DateTimeOffset.UnixEpoch : parsed.Date,
+                Raw = raw, Parsed = parsed,
             };
             mb.Messages.Add(m);
             return m;
@@ -209,6 +215,48 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                                    $"{tag} OK [{(readOnly ? "READ-ONLY" : "READ-WRITE")}] opened\r\n";
                         }
                         await WriteAsync(stream, resp);
+                    }
+                    else if (upper.StartsWith("APPEND "))
+                    {
+                        if (OperationFault?.Invoke(rest) is { } appendFault)
+                        {
+                            if (appendFault == "DROP") return;
+                            await WriteAsync(stream, $"{tag} NO [SERVERBUG] injected operation failure\r\n");
+                            continue;
+                        }
+                        var appendMatch = Regex.Match(rest, @"^APPEND\s+(?<mbox>""(?:[^""]|"""")*""|\S+)(?:\s+\((?<flags>[^)]*)\))?\s+\{(?<len>\d+)(?<plus>\+)?\}$", RegexOptions.IgnoreCase);
+                        if (!appendMatch.Success)
+                        {
+                            await WriteAsync(stream, $"{tag} BAD unsupported append syntax\r\n");
+                            continue;
+                        }
+                        if (!appendMatch.Groups["plus"].Success)
+                            await WriteAsync(stream, "+ ready for literal\r\n");
+                        var length = int.Parse(appendMatch.Groups["len"].Value, CultureInfo.InvariantCulture);
+                        var chars = new char[length];
+                        var offset = 0;
+                        while (offset < length)
+                        {
+                            var read = await reader.ReadAsync(chars, offset, length - offset);
+                            if (read == 0) throw new EndOfStreamException();
+                            offset += read;
+                        }
+                        var raw = chars.Select(ch => (byte)ch).ToArray();
+                        var ending = await reader.ReadLineAsync(_cts.Token);
+                        if (ending != "") throw new InvalidDataException("APPEND literal must end with CRLF");
+                        var mailboxName = ParseMailboxArg(appendMatch.Groups["mbox"].Value);
+                        var flags = appendMatch.Groups["flags"].Value.ToUpperInvariant();
+                        Message? appended = null;
+                        Mailbox? appendMailbox = null;
+                        lock (_gate)
+                        {
+                            if (Mailboxes.TryGetValue(mailboxName, out appendMailbox))
+                                appended = AppendRaw(mailboxName, raw, flags.Contains("\\SEEN"), flags.Contains("\\FLAGGED"));
+                        }
+                        if (appended == null || appendMailbox == null)
+                            await WriteAsync(stream, $"{tag} NO [NONEXISTENT] no such mailbox\r\n");
+                        else
+                            await WriteAsync(stream, $"{tag} OK [APPENDUID {appendMailbox.UidValidity} {appended.Uid}] append done\r\n");
                     }
                     else if (upper.StartsWith("UID STORE") && selected != null)
                     {

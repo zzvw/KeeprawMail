@@ -292,6 +292,7 @@ public class FullDownloadTests : IAsyncLifetime
                 + "slow body " + uid);
             await output.WriteAsync(bytes, ct);
         }
+        public Task<uint?> AppendMessageAsync(string mailboxName, MimeKit.MimeMessage message, bool seen, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<RemoteMailboxInfo>> ListMailboxesAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task SetSeenAsync(string mailboxName, IReadOnlyList<uint> uids, bool seen, CancellationToken ct) => throw new NotSupportedException();
         public Task SetFlaggedAsync(string mailboxName, IReadOnlyList<uint> uids, bool flagged, CancellationToken ct) => throw new NotSupportedException();

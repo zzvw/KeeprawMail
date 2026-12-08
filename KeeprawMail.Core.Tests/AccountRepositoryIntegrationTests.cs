@@ -81,6 +81,8 @@ public class AccountRepositoryIntegrationTests : IDisposable
         {
             Id = "acc-1",
             Email = "user@example.test",
+            DisplayName = "张三",
+            Signature = "祝好\n张三",
             Provider = 1,
             ImapServer = "imap.gmail.com",
             SmtpServer = "smtp.gmail.com",
@@ -99,6 +101,8 @@ public class AccountRepositoryIntegrationTests : IDisposable
         // 读取
         var loaded = Assert.Single(await repo.GetAllAsync());
         Assert.Equal(AccountAuthTypes.OAuth2, loaded.AuthType);
+        Assert.Equal("张三", loaded.DisplayName);
+        Assert.Equal("祝好\n张三", loaded.Signature);
         Assert.Equal(AccountCredentialMigrator.SecureVersion, loaded.CredentialVersion);
         Assert.Null(loaded.PendingOAuthTokens);
         Assert.Equal("ACCESS-AAA", await secrets.Tokens.GetAccessTokenAsync("acc-1", loaded.Email, ProxyEndpoint.Direct));
@@ -138,6 +142,28 @@ public class AccountRepositoryIntegrationTests : IDisposable
         Assert.Equal("qq@example.test", acc.Email);
     }
 
+
+    [Fact]
+    public async Task LegacyPasswordAccount_BeforeMigration_ReadsPasswordColumn()
+    {
+        using (var c = new SqliteConnection(Cs))
+        {
+            await c.OpenAsync();
+            var cmd = c.CreateCommand();
+            cmd.CommandText = AccountRepository.CreateTableSql + @"
+                INSERT INTO Accounts VALUES ('pw-old','qq@example.test',3,'imap.qq.com',993,'smtp.qq.com',465,'LEGACY-PASSWORD','', '', '0001-01-01T00:00:00.0000000+00:00','NONE','',0);";
+            await cmd.ExecuteNonQueryAsync();
+            await AccountCredentialMigrator.EnsureSchemaAsync(c);
+            await MailStoreSchema.EnsureAsync(c);
+        }
+
+        var (repo, _) = Build();
+        var account = Assert.Single(await repo.GetAllAsync());
+
+        Assert.Equal(AccountCredentialMigrator.LegacyVersion, account.CredentialVersion);
+        Assert.Equal("LEGACY-PASSWORD", account.Password);
+    }
+
     [Fact]
     public async Task FailedMigration_AccountStillUsable_AndRecoversOnNextSave()
     {
@@ -149,6 +175,7 @@ public class AccountRepositoryIntegrationTests : IDisposable
             cmd.CommandText = AccountRepository.CreateTableSql + @"
                 INSERT INTO Accounts VALUES ('oa-1','g@example.test',1,'imap.gmail.com',993,'smtp.gmail.com',587,'','LEGACY-ACCESS','LEGACY-REFRESH','2026-10-19T12:00:00.0000000+00:00','NONE','',0);";
             cmd.ExecuteNonQuery();
+            await MailStoreSchema.EnsureAsync(c);
         }
 
         // 1) 安全存储写入失败 → 迁移失败，账号原样保留

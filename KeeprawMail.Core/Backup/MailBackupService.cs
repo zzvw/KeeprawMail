@@ -325,10 +325,10 @@ public sealed partial class MailBackupService
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"
-            INSERT INTO Accounts (Id, Email, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
-            VALUES ($Id, $Email, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
+            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
+            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
             ON CONFLICT(Id) DO UPDATE SET
-                Email = excluded.Email, Provider = excluded.Provider,
+                Email = excluded.Email, DisplayName = excluded.DisplayName, Signature = excluded.Signature, Provider = excluded.Provider,
                 ImapServer = excluded.ImapServer, ImapPort = excluded.ImapPort,
                 SmtpServer = excluded.SmtpServer, SmtpPort = excluded.SmtpPort,
                 Password = '', OAuthToken = '', RefreshToken = '', TokenExpiration = excluded.TokenExpiration,
@@ -336,6 +336,8 @@ public sealed partial class MailBackupService
                 CredentialVersion = excluded.CredentialVersion, AuthType = excluded.AuthType";
         cmd.Parameters.AddWithValue("$Id", a.Id);
         cmd.Parameters.AddWithValue("$Email", a.Email);
+        cmd.Parameters.AddWithValue("$DisplayName", a.DisplayName);
+        cmd.Parameters.AddWithValue("$Signature", a.Signature);
         cmd.Parameters.AddWithValue("$Provider", a.Provider);
         cmd.Parameters.AddWithValue("$ImapServer", a.ImapServer);
         cmd.Parameters.AddWithValue("$ImapPort", a.ImapPort);
@@ -446,18 +448,27 @@ public sealed partial class MailBackupService
         var list = new List<BackupAccount>();
         using var c = OpenReadOnly(dbPath);
         await c.OpenAsync(ct).ConfigureAwait(false);
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var pragma = c.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA table_info(Accounts)";
+            using var rows = await pragma.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await rows.ReadAsync(ct).ConfigureAwait(false)) columns.Add(rows.GetString(1));
+        }
+        var displayExpr = columns.Contains("DisplayName") ? "IFNULL(DisplayName,'')" : "''";
+        var signatureExpr = columns.Contains("Signature") ? "IFNULL(Signature,'')" : "''";
         using var cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT Id, Email, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, IFNULL(CredentialVersion,0), IFNULL(AuthType,'') FROM Accounts";
+        cmd.CommandText = $@"SELECT Id, Email, {displayExpr}, {signatureExpr}, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, IFNULL(CredentialVersion,0), IFNULL(AuthType,'') FROM Accounts";
         using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
             list.Add(new BackupAccount(
-                r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                r.IsDBNull(3) ? "" : r.GetString(3), r.IsDBNull(4) ? 993 : r.GetInt32(4),
-                r.IsDBNull(5) ? "" : r.GetString(5), r.IsDBNull(6) ? 465 : r.GetInt32(6),
-                r.IsDBNull(7) ? DateTimeOffset.MinValue.ToString("o") : r.GetString(7),
-                r.IsDBNull(8) ? "GLOBAL" : r.GetString(8), r.IsDBNull(9) ? "" : r.GetString(9), r.IsDBNull(10) ? 0 : r.GetInt32(10),
-                r.GetInt32(11), r.GetString(12).Length > 0 ? r.GetString(12) : AccountAuthTypes.Password));
+                r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                r.IsDBNull(5) ? "" : r.GetString(5), r.IsDBNull(6) ? 993 : r.GetInt32(6),
+                r.IsDBNull(7) ? "" : r.GetString(7), r.IsDBNull(8) ? 465 : r.GetInt32(8),
+                r.IsDBNull(9) ? DateTimeOffset.MinValue.ToString("o") : r.GetString(9),
+                r.IsDBNull(10) ? "GLOBAL" : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11), r.IsDBNull(12) ? 0 : r.GetInt32(12),
+                r.GetInt32(13), r.GetString(14).Length > 0 ? r.GetString(14) : AccountAuthTypes.Password));
         }
         return list;
     }
@@ -539,6 +550,6 @@ public sealed partial class MailBackupService
     }
 
     private sealed record BackupAccount(
-        string Id, string Email, int Provider, string ImapServer, int ImapPort, string SmtpServer, int SmtpPort,
+        string Id, string Email, string DisplayName, string Signature, int Provider, string ImapServer, int ImapPort, string SmtpServer, int SmtpPort,
         string TokenExpiration, string ProxyType, string ProxyHost, int ProxyPort, int CredentialVersion, string AuthType);
 }
