@@ -124,26 +124,10 @@ public static class PreviewAlgorithm
 public static class MailStoreSchema
 {
     /// <summary>
-    /// 当前结构版本（PRAGMA user_version）。
-    ///  * 2：重建一次 FTS，清除历史 REPLACE 留下的残留；
-    ///  * 3：Emails 增加 ImapUid 列（从旧 Id 回填）与 (AccountId, Mailbox, ImapUid) 索引，新增 MailboxSyncState 表；
-    ///  * 4：Emails 增加列表预览状态列 PreviewState / PreviewAttempts / PreviewNextRetryAt（只在从 &lt; 4 升级时回填一次：
-    ///       已有摘要 ⇒ Ready；已缓存正文但摘要为空 ⇒ NoText；其余 ⇒ Pending）；
-    ///  * 5：Emails 增加 PreviewAlgo（产生当前预览状态的算法版本）与 PreviewDiag（脱敏诊断），PreviewState 新增 4 Unavailable；
-    ///       只在从 &lt; 5 升级时执行一次（与 user_version 同一事务）：旧算法写入的、没有正文缓存的 NoText 重置为 Pending（重新预览一次），
-    ///       旧的 Failed 清除退避立即重试；有正文缓存的旧 NoText 保持原状，由预览任务从本地缓存零网络重新生成摘要（PreviewAlgo &lt; 当前版本的行，只做一次）。
-    ///  * 6：Emails 增加 BodySize / BodyState / BodyError。升级到 v6 时清空旧的 .html 正文缓存路径引用（文件本身不删除），
-    ///       因为那些文件只含提取后的 HTML，不是可重建索引的原始邮件；已有 Snippet 保留，完整 .eml 下载后会重新生成。
-    ///  * 7：Emails 增加 Recipients / Cc，新增完整正文搜索文档表、FTS 表与后台索引队列；已有邮件入队重建索引。
-    ///  * 8：Emails 增加 IsLocal，标记从 .eml / mbox 导入、没有服务器 UID 语义的本地邮件，同步核对与删除不会碰这些行。
-    ///  * 9：新增 Mailboxes 文件夹目录表，保存服务器可选中文件夹与 SPECIAL-USE 角色；从已有 Emails 的文件夹名回填。
-    ///  * 10：Accounts 增加 DisplayName / Signature；新增持久化发件箱 OutgoingMessages 与写信草稿映射 ComposeDrafts。
-    ///  * 11：Emails 增加 HasAttachment / MessageId / InReplyTo / ReferencesText / LocalParseVersion，用于附件标记与会话归并；只新增列，不回填或删除邮件。
-    ///  * 12：新增外部主体 / 权限授权 / 网络授权表（插件与 MCP 共用）。只新增表，默认没有任何主体和授权。
-    ///  * 13：新增插件安装实例与插件非秘密设置表。只新增表，默认没有插件。
-    /// 每一步都是幂等的（IF NOT EXISTS / 列存在检查 / 只回填 NULL），重复执行不会删除任何账号、邮件、正文缓存或凭据。
+    /// 当前结构版本（PRAGMA user_version）。只有两种库能打开：全新的空库（建成当前结构），和结构版本正好等于它的库。
+    /// 其它版本一律拒绝，不做升级，也不改动文件。
     /// </summary>
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
 
     public const string EmailsTableSql = @"
         CREATE TABLE IF NOT EXISTS Emails (
@@ -388,176 +372,26 @@ public static class MailStoreSchema
     private const string UidIndexSql = "CREATE INDEX IF NOT EXISTS IX_Emails_Account_Mailbox_Uid ON Emails(AccountId, Mailbox, ImapUid);";
 
     /// <summary>
-    /// 旧数据回填 ImapUid：Id 必须严格等于 AccountId || '|' || Mailbox || '|' || 十进制 UID，且 UID 在 uint32 范围内。
-    /// 不符合格式的行保持 NULL（同步时视为本地陈旧行，由基线核对处理），不会被误解析。
+    /// 空库建成当前结构；已是当前结构版本的库原样使用；其它情况抛 <see cref="UnsupportedDatabaseException"/>，不改动数据库。
     /// </summary>
-    private const string BackfillUidSql = @"
-        UPDATE Emails SET ImapUid = CAST(substr(Id, length(AccountId) + length(Mailbox) + 3) AS INTEGER)
-        WHERE ImapUid IS NULL
-          AND AccountId IS NOT NULL AND Mailbox IS NOT NULL
-          AND substr(Id, 1, length(AccountId) + length(Mailbox) + 2) = AccountId || '|' || Mailbox || '|'
-          AND length(substr(Id, length(AccountId) + length(Mailbox) + 3)) BETWEEN 1 AND 10
-          AND substr(Id, length(AccountId) + length(Mailbox) + 3) NOT GLOB '*[^0-9]*'
-          AND CAST(substr(Id, length(AccountId) + length(Mailbox) + 3) AS INTEGER) BETWEEN 1 AND 4294967295;";
-
-    /// <summary>
-    /// v4 回填：只改 PreviewState（不改 Snippet，因此不触发 FTS 更新触发器）。
-    /// 已有摘要（旧版整封下载或 PR2 打开正文时生成） ⇒ Ready；正文已缓存但摘要为空（打开时确认无文本） ⇒ NoText；其余保持 Pending。
-    /// </summary>
-    private const string BackfillPreviewStateSql = @"
-        UPDATE Emails SET PreviewState = CASE
-            WHEN IFNULL(Snippet, '') <> '' THEN 1
-            WHEN IFNULL(BodyLocalPath, '') <> '' THEN 2
-            ELSE 0 END
-        WHERE PreviewState = 0;";
-
-    /// <summary>
-    /// v5：一次性重新尝试旧算法的 NoText。只改预览列（不改 Snippet、BodyLocalPath、已读 / 星标、UID 或同步状态，FTS 不受影响）。
-    /// 条件中的 PreviewAlgo &lt; 1 保证只作用于 v5 之前写入的行；没有正文缓存的才重置为 Pending（有缓存的由本地重算处理，零网络）。
-    /// </summary>
-    private const string RetryLegacyNoTextSql = @"
-        UPDATE Emails SET PreviewState = 0, PreviewAttempts = 0, PreviewNextRetryAt = NULL, PreviewDiag = NULL
-        WHERE PreviewState = 2 AND PreviewAlgo < 1 AND IFNULL(BodyLocalPath, '') = '' AND IFNULL(Snippet, '') = '';";
-
-    /// <summary>v5：旧算法留下的 Failed 清除退避，下次预览立即重试一次（之后按正常退避）。</summary>
-    private const string RetryLegacyFailedSql = @"
-        UPDATE Emails SET PreviewAttempts = 0, PreviewNextRetryAt = NULL
-        WHERE PreviewState = 3 AND PreviewAlgo < 1;";
-
-    /// <summary>
-    /// v6：旧版 BodyLocalPath 只可能是提取后的 .html 缓存，不是 RFC 822 原始邮件，不能当作完整下载结果。
-    /// 清空的是数据库引用，不删除用户磁盘上的旧缓存文件；已有 Snippet 保留。之后完整下载会写入 .eml 路径。
-    /// </summary>
-    private const string ClearLegacyHtmlBodyPathsSql = @"
-        UPDATE Emails SET BodyLocalPath = '', BodySize = 0, BodyState = 0, BodyError = NULL
-        WHERE IFNULL(BodyLocalPath, '') <> '';";
-
-    /// <summary>建 Emails / FTS / 触发器 / PendingCleanup / MailboxSyncState（幂等）。需要 Accounts 表已存在。</summary>
     public static async Task EnsureAsync(SqliteConnection c, CancellationToken ct = default)
     {
-        foreach (var sql in new[] { EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql, ExternalPrincipalsTableSql, ExternalPermissionGrantsTableSql, ExternalNetworkGrantsTableSql, PluginInstallationsTableSql, PluginSettingsTableSql })
-        {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-
-        // 补齐历史版本缺失的 IsStarred 列
-        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var cmd = c.CreateCommand())
-        {
-            cmd.CommandText = "PRAGMA table_info(Emails)";
-            using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await r.ReadAsync(ct).ConfigureAwait(false)) cols.Add(r.GetString(1));
-        }
-        if (!cols.Contains("IsStarred"))
-        {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "ALTER TABLE Emails ADD COLUMN IsStarred INTEGER DEFAULT 0";
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-
-        var accountCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var cmd = c.CreateCommand())
-        {
-            cmd.CommandText = "PRAGMA table_info(Accounts)";
-            using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await r.ReadAsync(ct).ConfigureAwait(false)) accountCols.Add(r.GetString(1));
-        }
-
-        long version;
+        long version, tables;
         using (var cmd = c.CreateCommand())
         {
             cmd.CommandText = "PRAGMA user_version";
-            version = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
+            version = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master";
+            tables = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
         }
+        if (version == SchemaVersion) return;
+        if (version != 0 || tables != 0) throw new UnsupportedDatabaseException(version);
 
-        // v7 起旧的四列 Emails_FTS 被完整正文索引取代；旧库在下面迁移时删除它。
-
-        // ---- v3：ImapUid 列 + 索引 + 同步状态表（每一步幂等，每次启动都检查）----
-        using (var tx = c.BeginTransaction())
-        {
-            if (!cols.Contains("ImapUid"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN ImapUid INTEGER", ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, BackfillUidSql, ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, UidIndexSql, ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, MailboxSyncStateTableSql, ct).ConfigureAwait(false);
-
-            // ---- v4：列表预览状态（列存在检查，幂等；回填只在从 < 4 升级时执行一次）----
-            if (!cols.Contains("PreviewState"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN PreviewState INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("PreviewAttempts"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN PreviewAttempts INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("PreviewNextRetryAt"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN PreviewNextRetryAt TEXT", ct).ConfigureAwait(false);
-            if (version < 4)
-                await ExecAsync(c, tx, BackfillPreviewStateSql, ct).ConfigureAwait(false);
-
-            // ---- v5：预览算法版本与诊断列（列存在检查，幂等）；旧算法 NoText / Failed 的一次性重试只在从 < 5 升级时执行 ----
-            if (!cols.Contains("PreviewAlgo"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN PreviewAlgo INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("PreviewDiag"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN PreviewDiag TEXT", ct).ConfigureAwait(false);
-            if (version < 5)
-            {
-                await ExecAsync(c, tx, RetryLegacyNoTextSql, ct).ConfigureAwait(false);
-                await ExecAsync(c, tx, RetryLegacyFailedSql, ct).ConfigureAwait(false);
-            }
-
-            // ---- v6：原始 .eml 下载索引；旧 .html 缓存路径只失效引用，不删除文件 ----
-            if (!cols.Contains("BodySize"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodySize INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("BodyState"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodyState INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("BodyError"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN BodyError TEXT", ct).ConfigureAwait(false);
-            if (version < 6)
-                await ExecAsync(c, tx, ClearLegacyHtmlBodyPathsSql, ct).ConfigureAwait(false);
-
-            // ---- v7：完整正文搜索。收件人 / 抄送进入邮件索引；已有邮件全部进入后台索引队列，迁移本身不解析大正文 ----
-            if (!cols.Contains("Recipients"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN Recipients TEXT", ct).ConfigureAwait(false);
-            if (!cols.Contains("Cc"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN Cc TEXT", ct).ConfigureAwait(false);
-            if (version < 7)
-                await ExecAsync(c, tx, "INSERT OR IGNORE INTO EmailSearchIndexQueue(EmailId, QueuedAt, QueueVersion) SELECT Id, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 1 FROM Emails", ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_ai", ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_ad", ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, "DROP TRIGGER IF EXISTS Emails_au", ct).ConfigureAwait(false);
-            await ExecAsync(c, tx, "DROP TABLE IF EXISTS Emails_FTS", ct).ConfigureAwait(false);
-
-            // ---- v8：本地导入邮件标记。只新增列，已有服务器同步邮件默认 0，不改变任何既有行。----
-            if (!cols.Contains("IsLocal"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN IsLocal INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-
-            // ---- v9：文件夹目录。只从已有邮件回填名称与可推断角色；第一次成功 LIST 后再按服务器目录核对，不在迁移中删除任何邮件。----
-            if (version < 9)
-            {
-                await ExecAsync(c, tx, EmailStore.BackfillMailboxesFromEmailsSql, ct).ConfigureAwait(false);
-            }
-
-            // ---- v10：写信账号资料与持久化发件箱 / 草稿映射。只新增列与表，不影响账号凭据。----
-            if (!accountCols.Contains("DisplayName"))
-                await ExecAsync(c, tx, "ALTER TABLE Accounts ADD COLUMN DisplayName TEXT", ct).ConfigureAwait(false);
-            if (!accountCols.Contains("Signature"))
-                await ExecAsync(c, tx, "ALTER TABLE Accounts ADD COLUMN Signature TEXT", ct).ConfigureAwait(false);
-
-            // ---- v11：附件标记与会话归并元数据。只新增列；完整下载或新的元数据同步后填充。----
-            if (!cols.Contains("HasAttachment"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN HasAttachment INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-            if (!cols.Contains("MessageId"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN MessageId TEXT", ct).ConfigureAwait(false);
-            if (!cols.Contains("InReplyTo"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN InReplyTo TEXT", ct).ConfigureAwait(false);
-            if (!cols.Contains("ReferencesText"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN ReferencesText TEXT", ct).ConfigureAwait(false);
-            if (!cols.Contains("LocalParseVersion"))
-                await ExecAsync(c, tx, "ALTER TABLE Emails ADD COLUMN LocalParseVersion INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
-
-            if (version < SchemaVersion)
-                await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-        }
+        using var tx = c.BeginTransaction();
+        foreach (var sql in new[] { AccountRepository.CreateTableSql, EmailsTableSql, PendingCleanupTableSql, MailboxesTableSql, OutgoingMessagesTableSql, ComposeDraftsTableSql, SearchDocumentsTableSql, SearchFtsSql, SearchInsertTriggerSql, SearchDeleteTriggerSql, SearchUpdateTriggerSql, SearchIndexQueueTableSql, QueueInsertTriggerSql, QueueUpdateTriggerSql, QueueDeleteTriggerSql, ExternalPrincipalsTableSql, ExternalPermissionGrantsTableSql, ExternalNetworkGrantsTableSql, PluginInstallationsTableSql, PluginSettingsTableSql, UidIndexSql, MailboxSyncStateTableSql })
+            await ExecAsync(c, tx, sql, ct).ConfigureAwait(false);
+        await ExecAsync(c, tx, $"PRAGMA user_version = {SchemaVersion};", ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task ExecAsync(SqliteConnection c, SqliteTransaction tx, string sql, CancellationToken ct)
@@ -567,6 +401,14 @@ public static class MailStoreSchema
         cmd.CommandText = sql;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
+}
+
+/// <summary>数据库不是本版本的结构（旧版本或更新版本创建）。本版本不升级、不改动它。</summary>
+public sealed class UnsupportedDatabaseException(long foundVersion) : Exception(
+    $"这个数据目录里的数据库不是本版本能用的（结构版本 {foundVersion}，本版本只支持 {MailStoreSchema.SchemaVersion}）。" +
+    "KeeprawMail 不再升级旧版本的数据，也没有改动它。请退出程序，把数据目录移到别处或清空，再重新启动并添加账号。")
+{
+    public long FoundVersion { get; } = foundVersion;
 }
 
 public sealed partial class EmailStore

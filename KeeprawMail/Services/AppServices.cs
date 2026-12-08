@@ -154,20 +154,7 @@ namespace KeeprawMail.Services
         /// <summary>IMAP / SMTP 统一认证入口。</summary>
         public static async Task AuthenticateAsync(MailKit.IMailService client, AccountProfile account, ProxyEndpoint proxy, CancellationToken ct = default)
         {
-            if (account.IsOAuth)
-            {
-                // 旧版本数据库里尚未迁移成功的 OAuth 账号：先把内存中的 Token 交给安全存储
-                if (!string.IsNullOrEmpty(account.RefreshToken) && !await Tokens.HasTokensAsync(account.Id, ct))
-                {
-                    await Tokens.SaveAsync(account.Id,
-                        new OAuthTokenSet(
-                            account.RefreshToken!,
-                            account.OAuthToken,
-                            account.TokenExpiration,
-                            account.Provider == EmailProvider.Outlook ? OAuthProviders.Microsoft : OAuthProviders.Google), ct);
-                }
-            }
-            else if (account.CredentialUnreadable)
+            if (!account.IsOAuth && account.CredentialUnreadable)
             {
                 throw new MailKit.Security.AuthenticationException(
                     $"账号 {account.Email} 保存的密码无法在当前 Windows 用户下解密（可能更换了用户或重装了系统）。请删除该账号后重新添加。");

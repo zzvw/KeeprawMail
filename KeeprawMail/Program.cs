@@ -15,14 +15,6 @@ namespace KeeprawMail
         [STAThread]
         static void Main(string[] args)
         {
-            // 降级到旧版本前使用：把 DPAPI 安全存储中的凭据写回数据库明文列，然后退出。
-            if (Array.Exists(args, a => a == "--rollback-credential-migration"))
-            {
-                var restored = new Data.DatabaseContext().RollbackCredentialMigrationAsync().GetAwaiter().GetResult();
-                System.Diagnostics.Debug.WriteLine($"[Program] Credential migration rolled back for {restored} account(s).");
-                return;
-            }
-
             // MCP bridge 只做 stdio ↔ 命名管道字节转发，必须在 WinUI / Xaml 初始化前返回；
             // KeeprawMail 自己不会启动它，只有外部 AI 客户端按用户复制的命令启动。
             if (Array.Exists(args, a => a == "--mcp-bridge"))

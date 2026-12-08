@@ -46,6 +46,4 @@ public sealed class AccountSecretsService
         await Store.DeleteAsync(CredentialKeys.AccountProxyAuth(accountId), ct).ConfigureAwait(false);
         await Tokens.DeleteAsync(accountId, ct).ConfigureAwait(false);
     }
-
-    public AccountCredentialMigrator CreateMigrator(string connectionString) => new(connectionString, Store);
 }

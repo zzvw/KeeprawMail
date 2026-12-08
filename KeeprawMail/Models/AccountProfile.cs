@@ -81,10 +81,6 @@ namespace KeeprawMail.Models
         /// <summary>是否密码 / 授权码账号。</summary>
         public bool IsPassword => !IsOAuth;
 
-        /// <summary>
-        /// 凭据存储版本：0 = 旧版明文（迁移失败时的兜底），1 = 安全存储。
-        /// </summary>
-        public int CredentialVersion { get; set; }
 
         /// <summary>
         /// 已保存的密码无法解密（例如换了 Windows 用户或重装系统，DPAPI 无法解密）。

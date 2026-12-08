@@ -15,11 +15,11 @@ public class PluginInstallerTests : IAsyncLifetime
     [Fact]
     public async Task SchemaV13_CreatesPluginTables_Idempotently()
     {
-        Assert.Equal(13, await _db.ScalarAsync("PRAGMA user_version"));
+        Assert.Equal(14, await _db.ScalarAsync("PRAGMA user_version"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PluginInstallations'"));
         Assert.Equal(1, await _db.ScalarAsync("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PluginSettings'"));
         await _db.Repo.EnsureSchemaAsync();
-        Assert.Equal(13, await _db.ScalarAsync("PRAGMA user_version"));
+        Assert.Equal(14, await _db.ScalarAsync("PRAGMA user_version"));
     }
 
     [Fact]

@@ -28,23 +28,6 @@ namespace KeeprawMail.Data
 
         private AccountRepository Accounts => new(ConnectionString, Secrets);
 
-        /// <summary>最近一次启动迁移的结果（用于提示用户；不含任何凭据）。</summary>
-        public static CredentialMigrationResult? LastMigrationResult { get; private set; }
-
-        /// <summary>最近一次启动迁移是否整体失败（如安全存储不可用）。</summary>
-        public static bool LastMigrationCrashed { get; private set; }
-
-        /// <summary>
-        /// 凭据迁移未完全成功时给用户看的提示（状态栏）；成功时为 null。
-        /// 账号不会因迁移失败而丢失，下次启动会自动重试。
-        /// </summary>
-        public static string? CredentialMigrationNotice =>
-            LastMigrationCrashed
-                ? "安全凭据存储暂不可用：已有账号继续按旧方式工作，下次启动会自动重试迁移。"
-                : LastMigrationResult is { FailedAccountIds.Count: > 0 } r
-                    ? $"{r.FailedAccountIds.Count} 个账号的凭据未能迁移到安全存储，仍可正常使用，下次启动会自动重试。"
-                    : null;
-
         public DatabaseContext(AccountSecretsService secrets, string? databasePath = null) : this()
         {
             _secretsOverride = secrets;
@@ -89,33 +72,6 @@ namespace KeeprawMail.Data
                 if (rebuilt > 0)
                     System.Diagnostics.Debug.WriteLine($"[DatabaseContext] Rebuilt {rebuilt} emails from .eml files");
             }
-
-            // 8. 凭据迁移：把旧版明文密码 / Token 迁到 DPAPI 安全存储。
-            //    每个账号"写入 → 读回校验 → 再清明文"，失败的账号保持原样，下次启动重试。
-            try
-            {
-                var result = await Secrets.CreateMigrator(ConnectionString).MigrateAsync();
-                LastMigrationResult = result;
-                LastMigrationCrashed = false;
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DatabaseContext] Credential migration: migrated={result.Migrated}, alreadySecure={result.AlreadySecure}, failed={result.FailedAccountIds.Count}");
-            }
-            catch (Exception ex)
-            {
-                // 迁移失败不影响启动：旧账号仍可用明文兜底，下次启动重试
-                LastMigrationCrashed = true;
-                System.Diagnostics.Debug.WriteLine($"[DatabaseContext] Credential migration skipped: {ex.GetType().Name}");
-            }
-        }
-
-        /// <summary>
-        /// 回滚凭据迁移（仅用于降级到旧版程序）：把安全存储中的凭据写回明文列。
-        /// 通过命令行参数 --rollback-credential-migration 触发。
-        /// </summary>
-        public async Task<int> RollbackCredentialMigrationAsync()
-        {
-            await InitializeSchemaAsync();
-            return await Secrets.CreateMigrator(ConnectionString).RollbackAsync();
         }
 
         private async Task InitializeSchemaAsync()
@@ -123,14 +79,11 @@ namespace KeeprawMail.Data
             using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
 
-            // 1. 创建 Accounts 表（建表语句与 Core 中的 AccountRepository 共用）
-            await ExecuteNonQueryAsync(connection, AccountRepository.CreateTableSql);
-
-            // 2-5. Emails 表、FTS5 虚拟表与同步触发器、PendingCleanup（定义见 Core.Storage.MailStoreSchema，测试共用同一份）
-            //      注意：MailStoreSchema 在结构版本升级时会重建一次 FTS，清除历史 INSERT OR REPLACE 留下的残留条目。
+            // 账号、邮件、搜索索引等全部表（定义见 Core.Storage.MailStoreSchema，测试共用同一份）。
+            // 空库建成当前结构；结构版本不对的库在这里抛 UnsupportedDatabaseException，不会被改动。
             await MailStoreSchema.EnsureAsync(connection);
 
-            // 6. 创建 AppSettings 表 (应用级设置存储)
+            // AppSettings 表 (应用级设置存储)
             // 使用 Key-Value 结构，灵活易扩展
             var createAppSettingsTable = @"
                 CREATE TABLE IF NOT EXISTS AppSettings (
@@ -138,83 +91,6 @@ namespace KeeprawMail.Data
                     SettingValue TEXT
                 );";
             await ExecuteNonQueryAsync(connection, createAppSettingsTable);
-
-            // 7. 数据库迁移 (检查并添加新字段)
-            await MigrateDatabaseAsync(connection);
-            await AccountCredentialMigrator.EnsureSchemaAsync(connection);
-        }
-
-        private async Task MigrateDatabaseAsync(SqliteConnection connection)
-        {
-            // 获取 Accounts 表的所有列信息
-            var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA table_info(Accounts)";
-            using (var reader = await command.ExecuteReaderAsync())
-            {
-                while (await reader.ReadAsync())
-                {
-                    columns.Add(reader.GetString(1)); // name column
-                }
-            }
-
-            // 检查并添加 RefreshToken
-            if (!columns.Contains("RefreshToken"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Accounts ADD COLUMN RefreshToken TEXT";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
-
-            // 检查并添加 TokenExpiration
-            if (!columns.Contains("TokenExpiration"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Accounts ADD COLUMN TokenExpiration TEXT";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
-
-            // 检查并添加 ProxyType
-            if (!columns.Contains("ProxyType"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Accounts ADD COLUMN ProxyType TEXT DEFAULT 'NONE'";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
-
-            // 检查并添加 ProxyHost
-            if (!columns.Contains("ProxyHost"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Accounts ADD COLUMN ProxyHost TEXT";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
-
-            // 检查并添加 ProxyPort
-            if (!columns.Contains("ProxyPort"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Accounts ADD COLUMN ProxyPort INTEGER DEFAULT 0";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
-
-            // 检查 Emails 表并添加 IsStarred
-            var emailColumns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            command.CommandText = "PRAGMA table_info(Emails)";
-            using (var reader = await command.ExecuteReaderAsync())
-            {
-                while (await reader.ReadAsync())
-                {
-                    emailColumns.Add(reader.GetString(1));
-                }
-            }
-
-            if (!emailColumns.Contains("IsStarred"))
-            {
-                var alterCmd = connection.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE Emails ADD COLUMN IsStarred INTEGER DEFAULT 0";
-                await alterCmd.ExecuteNonQueryAsync();
-            }
         }
 
         /// <summary>
@@ -341,7 +217,6 @@ namespace KeeprawMail.Data
             var record = ToRecord(account);
             await Accounts.SaveAsync(record);
             account.AuthType = record.AuthType;
-            account.CredentialVersion = record.CredentialVersion;
             // Token 已交给 TokenManager，内存中不再保留
             account.OAuthToken = null;
             account.RefreshToken = null;
@@ -372,7 +247,6 @@ namespace KeeprawMail.Data
             ProxyHost = a.ProxyHost,
             ProxyPort = a.ProxyPort,
             AuthType = a.AuthType,
-            CredentialVersion = a.CredentialVersion,
             Password = a.Password,
             PendingOAuthTokens = string.IsNullOrEmpty(a.RefreshToken)
                 ? null
@@ -398,13 +272,8 @@ namespace KeeprawMail.Data
             ProxyHost = r.ProxyHost,
             ProxyPort = r.ProxyPort,
             AuthType = r.AuthType,
-            CredentialVersion = r.CredentialVersion,
             Password = r.Password,
             CredentialUnreadable = r.CredentialUnreadable,
-            // 旧版明文行：把 Token 带上，首次认证时迁入安全存储
-            OAuthToken = r.PendingOAuthTokens?.AccessToken,
-            RefreshToken = string.IsNullOrEmpty(r.PendingOAuthTokens?.RefreshToken) ? null : r.PendingOAuthTokens!.RefreshToken,
-            TokenExpiration = r.PendingOAuthTokens?.AccessTokenExpiresAt ?? DateTimeOffset.MinValue,
         };
 
         /// <summary>

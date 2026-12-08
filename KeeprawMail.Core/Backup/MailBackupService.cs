@@ -60,7 +60,7 @@ public sealed partial class MailBackupService
         try
         {
             await SnapshotDatabaseAsync(snapshot, ct).ConfigureAwait(false);
-            await SanitizeSnapshotAsync(snapshot, ct).ConfigureAwait(false);
+            await VerifySnapshotAsync(snapshot, ct).ConfigureAwait(false);
 
             var accounts = await ReadAccountsAsync(snapshot, ct).ConfigureAwait(false);
             var settings = await ReadSettingsAsync(snapshot, ct).ConfigureAwait(false);
@@ -303,16 +303,10 @@ public sealed partial class MailBackupService
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    private static async Task SanitizeSnapshotAsync(string snapshot, CancellationToken ct)
+    private static async Task VerifySnapshotAsync(string snapshot, CancellationToken ct)
     {
         using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = snapshot, Pooling = false }.ConnectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE Accounts SET Password = '', OAuthToken = '', RefreshToken = ''";
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        // UPDATE 只改变逻辑内容，SQLite 空闲页可能仍留有旧明文字节；重建快照文件，确保未勾选导出凭据时 ZIP 里没有可恢复明文。
-        cmd.CommandText = "VACUUM";
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         using var check = c.CreateCommand();
         check.CommandText = "PRAGMA integrity_check";
         var result = (await check.ExecuteScalarAsync(ct).ConfigureAwait(false))?.ToString();
@@ -564,15 +558,15 @@ public sealed partial class MailBackupService
         await c.OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"
-            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, Password, OAuthToken, RefreshToken, TokenExpiration, ProxyType, ProxyHost, ProxyPort, CredentialVersion, AuthType)
-            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, '', '', '', $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $CredentialVersion, $AuthType)
+            INSERT INTO Accounts (Id, Email, DisplayName, Signature, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, AuthType)
+            VALUES ($Id, $Email, $DisplayName, $Signature, $Provider, $ImapServer, $ImapPort, $SmtpServer, $SmtpPort, $TokenExpiration, $ProxyType, $ProxyHost, $ProxyPort, $AuthType)
             ON CONFLICT(Id) DO UPDATE SET
                 Email = excluded.Email, DisplayName = excluded.DisplayName, Signature = excluded.Signature, Provider = excluded.Provider,
                 ImapServer = excluded.ImapServer, ImapPort = excluded.ImapPort,
                 SmtpServer = excluded.SmtpServer, SmtpPort = excluded.SmtpPort,
-                Password = '', OAuthToken = '', RefreshToken = '', TokenExpiration = excluded.TokenExpiration,
+                TokenExpiration = excluded.TokenExpiration,
                 ProxyType = excluded.ProxyType, ProxyHost = excluded.ProxyHost, ProxyPort = excluded.ProxyPort,
-                CredentialVersion = excluded.CredentialVersion, AuthType = excluded.AuthType";
+                AuthType = excluded.AuthType";
         cmd.Parameters.AddWithValue("$Id", a.Id);
         cmd.Parameters.AddWithValue("$Email", a.Email);
         cmd.Parameters.AddWithValue("$DisplayName", a.DisplayName);
@@ -586,7 +580,6 @@ public sealed partial class MailBackupService
         cmd.Parameters.AddWithValue("$ProxyType", a.ProxyType);
         cmd.Parameters.AddWithValue("$ProxyHost", a.ProxyHost);
         cmd.Parameters.AddWithValue("$ProxyPort", a.ProxyPort);
-        cmd.Parameters.AddWithValue("$CredentialVersion", a.CredentialVersion);
         cmd.Parameters.AddWithValue("$AuthType", a.AuthType);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -712,7 +705,7 @@ public sealed partial class MailBackupService
         var displayExpr = columns.Contains("DisplayName") ? "IFNULL(DisplayName,'')" : "''";
         var signatureExpr = columns.Contains("Signature") ? "IFNULL(Signature,'')" : "''";
         using var cmd = c.CreateCommand();
-        cmd.CommandText = $@"SELECT Id, Email, {displayExpr}, {signatureExpr}, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, IFNULL(CredentialVersion,0), IFNULL(AuthType,'') FROM Accounts";
+        cmd.CommandText = $@"SELECT Id, Email, {displayExpr}, {signatureExpr}, Provider, ImapServer, ImapPort, SmtpServer, SmtpPort, TokenExpiration, ProxyType, ProxyHost, ProxyPort, IFNULL(AuthType,'') FROM Accounts";
         using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -722,7 +715,7 @@ public sealed partial class MailBackupService
                 r.IsDBNull(7) ? "" : r.GetString(7), r.IsDBNull(8) ? 465 : r.GetInt32(8),
                 r.IsDBNull(9) ? DateTimeOffset.MinValue.ToString("o") : r.GetString(9),
                 r.IsDBNull(10) ? "GLOBAL" : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11), r.IsDBNull(12) ? 0 : r.GetInt32(12),
-                r.GetInt32(13), r.GetString(14).Length > 0 ? r.GetString(14) : AccountAuthTypes.Password));
+                r.GetString(13).Length > 0 ? r.GetString(13) : AccountAuthTypes.Password));
         }
         return list;
     }
@@ -822,5 +815,5 @@ public sealed partial class MailBackupService
 
     private sealed record BackupAccount(
         string Id, string Email, string DisplayName, string Signature, int Provider, string ImapServer, int ImapPort, string SmtpServer, int SmtpPort,
-        string TokenExpiration, string ProxyType, string ProxyHost, int ProxyPort, int CredentialVersion, string AuthType);
+        string TokenExpiration, string ProxyType, string ProxyHost, int ProxyPort, string AuthType);
 }
