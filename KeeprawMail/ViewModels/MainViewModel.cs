@@ -1368,6 +1368,15 @@ namespace KeeprawMail.ViewModels
             _ = ProcessOutboxAsync();
         }
 
+        /// <summary>用户对“不知道是否已发出”的邮件做决定：重新发送，或确认已发出（只补已发送副本，不再发信）。</summary>
+        public async System.Threading.Tasks.Task ResolveUnconfirmedOutboxAsync(string id, bool resend)
+        {
+            if (resend) await OutboxService.RetryAsync(id);
+            else await OutboxService.ConfirmSentAsync(id);
+            await RefreshOutboxStatusAsync();
+            _ = ProcessOutboxAsync();
+        }
+
         /// <summary>处理全部账号队列。SMTP 成功后立即持久化 SmtpDone，随后 APPEND 失败时重试不会重发。</summary>
         public async System.Threading.Tasks.Task ProcessOutboxAsync()
         {
@@ -1403,12 +1412,7 @@ namespace KeeprawMail.ViewModels
 
         private async System.Threading.Tasks.Task RefreshOutboxStatusAsync()
         {
-            var queued = await OutboxService.ListAsync();
-            var failed = queued.Count(x => x.State == Core.Sending.OutboxState.Failed);
-            var sending = queued.Count(x => x.State != Core.Sending.OutboxState.Failed);
-            OutboxStatusText = queued.Count == 0 ? string.Empty
-                : failed > 0 ? $"发件箱：{queued.Count} 封未完成，{failed} 封失败"
-                : $"发件箱：{sending} 封待发送";
+            OutboxStatusText = Core.Sending.OutboxService.DescribeStatus(await OutboxService.ListAsync());
         }
 
         private sealed class SmtpMailSender(AccountProfile account) : Core.Sending.IMimeMailSender

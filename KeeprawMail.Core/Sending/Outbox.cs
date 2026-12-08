@@ -11,6 +11,10 @@ public enum OutboxState
     Sending = 1,
     Failed = 2,
     Sent = 3,
+    /// <summary>邮件正在交给 SMTP 服务器。只有这一段中途退出，才无法判断对方是否已收到。</summary>
+    SmtpInFlight = 4,
+    /// <summary>上次交给 SMTP 服务器时程序中途退出，不知道是否已发出。不会自动重发，等用户决定。</summary>
+    Unconfirmed = 5,
 }
 
 public sealed record OutboxItem(
@@ -80,11 +84,14 @@ public sealed class OutboxStore
     public async Task MarkSendingAsync(string id, CancellationToken ct = default) =>
         await UpdateAsync(id, "State = 1, Error = NULL", ct).ConfigureAwait(false);
 
+    public async Task MarkSmtpInFlightAsync(string id, CancellationToken ct = default) =>
+        await UpdateAsync(id, "State = 4", ct).ConfigureAwait(false);
+
     public async Task MarkSmtpDoneAsync(string id, string? sentMailbox, CancellationToken ct = default)
     {
         using var c = await OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE OutgoingMessages SET SmtpDone=1, SentMailbox=$SentMailbox, UpdatedAt=$Now WHERE Id=$Id";
+        cmd.CommandText = "UPDATE OutgoingMessages SET State=1, SmtpDone=1, SentMailbox=$SentMailbox, UpdatedAt=$Now WHERE Id=$Id";
         cmd.Parameters.AddWithValue("$Id", id);
         cmd.Parameters.AddWithValue("$SentMailbox", (object?)sentMailbox ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$Now", Now());
@@ -121,23 +128,39 @@ public sealed class OutboxStore
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>失败邮件重新进入队列；SMTP 已完成的部分不会重发。</summary>
+    /// <summary>失败或未确认的邮件重新进入队列；SMTP 已完成的部分不会重发。</summary>
     public async Task RetryAsync(string id, CancellationToken ct = default)
     {
         using var c = await OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE OutgoingMessages SET State=0, Error=NULL, UpdatedAt=$Now WHERE Id=$Id AND State=2";
+        cmd.CommandText = "UPDATE OutgoingMessages SET State=0, Error=NULL, UpdatedAt=$Now WHERE Id=$Id AND State IN (2, 5)";
         cmd.Parameters.AddWithValue("$Id", id);
         cmd.Parameters.AddWithValue("$Now", Now());
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>应用退出时可能正停在 Sending；重开后这些邮件回到待发送，保留 SmtpDone 以避免已完成 SMTP 的邮件重发。</summary>
+    /// <summary>用户确认未确认的邮件其实已经发出：记为 SMTP 已完成并放回队列，之后只补“已发送”副本，不再发信。</summary>
+    public async Task ConfirmSentAsync(string id, CancellationToken ct = default)
+    {
+        using var c = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE OutgoingMessages SET State=0, SmtpDone=1, Error=NULL, UpdatedAt=$Now WHERE Id=$Id AND State=5";
+        cmd.Parameters.AddWithValue("$Id", id);
+        cmd.Parameters.AddWithValue("$Now", Now());
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 应用退出时停在 Sending 的邮件回到待发送（保留 SmtpDone，已完成 SMTP 的不会重发）。
+    /// 停在 SmtpInFlight 的邮件不知道是否已发出，改为 Unconfirmed，不自动重发。返回两类邮件的总数。
+    /// </summary>
     public async Task<int> RecoverInterruptedAsync(CancellationToken ct = default)
     {
         using var c = await OpenAsync(ct).ConfigureAwait(false);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE OutgoingMessages SET State=0, UpdatedAt=$Now WHERE State=1";
+        cmd.CommandText = @"UPDATE OutgoingMessages SET State=5, Error=$Error, UpdatedAt=$Now WHERE State=4;
+                            UPDATE OutgoingMessages SET State=0, UpdatedAt=$Now WHERE State=1";
+        cmd.Parameters.AddWithValue("$Error", OutboxService.UnconfirmedMessage);
         cmd.Parameters.AddWithValue("$Now", Now());
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -215,7 +238,31 @@ public sealed class OutboxService
 
     public Task<IReadOnlyList<OutboxItem>> ListAsync(string? accountId = null, CancellationToken ct = default) => _store.ListAsync(accountId, includeSent: false, ct);
 
+    public const string UnconfirmedMessage = "上次发送这封邮件时程序中途退出，无法确定对方是否已收到。请先到服务器的“已发送”里或向收件人确认，再选择重新发送或标记为已发出。";
+
     public Task RetryAsync(string id, CancellationToken ct = default) => _store.RetryAsync(id, ct);
+
+    public Task ConfirmSentAsync(string id, CancellationToken ct = default) => _store.ConfirmSentAsync(id, ct);
+
+    /// <summary>状态栏上的发件箱摘要；没有未完成邮件时为空。</summary>
+    public static string DescribeStatus(IReadOnlyList<OutboxItem> queued)
+    {
+        if (queued.Count == 0) return string.Empty;
+        var failed = queued.Count(x => x.State == OutboxState.Failed);
+        var unconfirmed = queued.Count(x => x.State == OutboxState.Unconfirmed);
+        if (failed == 0 && unconfirmed == 0) return $"发件箱：{queued.Count} 封待发送";
+        var parts = new List<string>();
+        if (failed > 0) parts.Add($"{failed} 封失败");
+        if (unconfirmed > 0) parts.Add($"{unconfirmed} 封需要你确认是否已发出");
+        return $"发件箱：{queued.Count} 封未完成，{string.Join("，", parts)}";
+    }
+
+    public static string DescribeState(OutboxState state) => state switch
+    {
+        OutboxState.Failed => "失败",
+        OutboxState.Unconfirmed => "需要确认是否已发出",
+        _ => "待发送",
+    };
 
     public Task<int> RecoverInterruptedAsync(CancellationToken ct = default) => _store.RecoverInterruptedAsync(ct);
 
@@ -251,6 +298,7 @@ public sealed class OutboxService
                     await using var input = new FileStream(current.MimePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
                     var message = await MimeMessage.LoadAsync(input, ct).ConfigureAwait(false);
                     var sender = await senderFactory(ct).ConfigureAwait(false);
+                    await _store.MarkSmtpInFlightAsync(item.Id, ct).ConfigureAwait(false);
                     await sender.SendAsync(message, ct).ConfigureAwait(false);
                     await _store.MarkSmtpDoneAsync(item.Id, sentMailbox, ct).ConfigureAwait(false);
                 }

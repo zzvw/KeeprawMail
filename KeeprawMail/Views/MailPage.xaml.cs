@@ -217,7 +217,7 @@ namespace KeeprawMail.Views
         {
             var items = await ViewModel.GetOutboxItemsAsync();
             var text = items.Count == 0 ? "发件箱是空的。" : string.Join("\n\n", items.Select(item =>
-                $"《{item.Subject}》\n状态：{(item.State == Core.Sending.OutboxState.Failed ? "失败" : "待发送")}"
+                $"《{item.Subject}》\n状态：{Core.Sending.OutboxService.DescribeState(item.State)}"
                 + (item.Error.Length == 0 ? "" : $"\n原因：{item.Error}")));
             var dialog = new ContentDialog
             {
@@ -229,6 +229,22 @@ namespace KeeprawMail.Views
             };
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary) await ViewModel.RetryFailedOutboxAsync();
+
+            foreach (var item in items.Where(x => x.State == Core.Sending.OutboxState.Unconfirmed))
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = "这封邮件不确定是否已发出",
+                    Content = new TextBlock { Text = $"《{item.Subject}》\n收件人：{item.ToText}\n\n{item.Error}", TextWrapping = TextWrapping.Wrap },
+                    PrimaryButtonText = "重新发送",
+                    SecondaryButtonText = "已发出，不再发送",
+                    CloseButtonText = "稍后决定",
+                    XamlRoot = this.XamlRoot,
+                };
+                var choice = await confirm.ShowAsync();
+                if (choice == ContentDialogResult.None) continue;
+                await ViewModel.ResolveUnconfirmedOutboxAsync(item.Id, resend: choice == ContentDialogResult.Primary);
+            }
         }
 
         /// <summary>Ctrl+E：聚焦搜索框并选中已有内容。</summary>
