@@ -109,9 +109,9 @@ public class FullDownloadTests : IAsyncLifetime
                 await LocalMailReader.SaveAttachmentAsync(row.BodyLocalPath, attachment.Index, target);
                 Assert.Equal(Enumerable.Repeat((byte)9, 2048).ToArray(), await File.ReadAllBytesAsync(target)); // 附件内容从本地 .eml 解码，不再访问服务器
                 Assert.True(row.HasAttachment);
-                var page = ReaderDocument.Build(row.Subject, row.SenderName, row.SenderAddress, "", local.Body, local.IsHtml, local.Attachments);
-                Assert.Contains($"keepraw-attachment-open:{attachment.Index}", page);
-                Assert.Contains($"keepraw-attachment-save:{attachment.Index}", page);
+                var page = ReaderDocument.Build(row.Subject, row.SenderName, row.SenderAddress, "", local.Body, local.IsHtml, local.Attachments, actionToken: "T");
+                Assert.Contains($"keepraw-attachment-open:T-{attachment.Index}", page);
+                Assert.Contains($"keepraw-attachment-save:T-{attachment.Index}", page);
             }
         }
 

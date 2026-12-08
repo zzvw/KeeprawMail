@@ -474,8 +474,9 @@ namespace KeeprawMail.Views
 
                 var rememberedImages = load.Success && await App.SettingsService.GetRemoteImagesAllowedForSenderAsync(email.SenderAddress);
                 var showRemoteImages = allowRemoteImages || rememberedImages;
+                var actionToken = ReaderDocument.NewActionToken();
                 var html = load.Success
-                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content, load.IsHtml, load.Attachments, load.InlineImages, showRemoteImages)
+                    ? ReaderDocument.Build(email.Subject, email.SenderName, email.SenderAddress, email.FullDateTooltip, load.Content, load.IsHtml, load.Attachments, load.InlineImages, showRemoteImages, actionToken)
                     : ReaderDocument.BuildError(email.Subject, "无法显示邮件正文", load.Error ?? "未知错误");
 
                 stage = "创建 WebView2";
@@ -518,24 +519,23 @@ namespace KeeprawMail.Views
                     }
                     // 邮件里的链接一律不在阅读器中打开；附件链接从本地 .eml 解码，http/https/mailto 交给系统浏览器 / 邮件程序
                     e.Cancel = true;
-                    if (e.Uri == "keepraw-show-images:")
+                    switch (ReaderDocument.ParseAction(e.Uri, actionToken, out var attachmentIndex))
                     {
-                        _ = LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true);
-                        return;
-                    }
-                    if (e.Uri == "keepraw-show-images-always:")
-                    {
-                        _ = RememberSenderImagesAndReloadAsync(email, tabItem, host);
-                        return;
-                    }
-                    if (ReaderDocument.TryParseAttachmentLink(e.Uri, out var attachmentIndex, out var saveAs))
-                    {
-                        if (saveAs) _ = SaveAttachmentAsAsync(email, attachmentIndex, load.Attachments);
-                        else _ = OpenAttachmentAsync(email, attachmentIndex, load.Attachments);
-                    }
-                    else
-                    {
-                        OpenExternally(e.Uri);
+                        case ReaderAction.ShowImages:
+                            _ = LoadEmailIntoTabAsync(email, tabItem, host, allowRemoteImages: true);
+                            break;
+                        case ReaderAction.ShowImagesAlways:
+                            _ = RememberSenderImagesAndReloadAsync(email, tabItem, host);
+                            break;
+                        case ReaderAction.OpenAttachment:
+                            _ = OpenAttachmentAsync(email, attachmentIndex, load.Attachments);
+                            break;
+                        case ReaderAction.SaveAttachment:
+                            _ = SaveAttachmentAsAsync(email, attachmentIndex, load.Attachments);
+                            break;
+                        default:
+                            OpenExternally(e.Uri);
+                            break;
                     }
                 };
                 core.FrameNavigationStarting += (s, e) => e.Cancel = true;
