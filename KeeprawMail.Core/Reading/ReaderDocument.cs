@@ -39,7 +39,7 @@ public static partial class ReaderDocument
     /// <summary>用户明确点击“显示图片”后才使用的策略：只有这一次生成的页面允许远程图片。</summary>
     private const string ContentSecurityPolicyWithRemoteImages =
         "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; " +
-        "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data:; media-src 'none'";
+        "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:; media-src 'none'";
 
     public static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
 

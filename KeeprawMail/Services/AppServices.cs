@@ -78,6 +78,7 @@ namespace KeeprawMail.Services
         public static ICredentialStore CredentialStore => LazyStore.Value;
 
         public static NetworkClientFactory Network => LazyNetwork.Value;
+        public static KeeprawMail.Core.Reading.RemoteImageFetcher RemoteImages { get; } = new(endpoint => Network.CreateHttpClient(endpoint));
 
         /// <summary>代理用户名 / 密码的凭据存储入口。</summary>
         public static ProxyCredentialService ProxyCredentials => LazyProxyCredentials.Value;
