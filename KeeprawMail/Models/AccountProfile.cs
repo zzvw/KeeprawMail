@@ -81,6 +81,9 @@ namespace KeeprawMail.Models
         /// <summary>是否密码 / 授权码账号。</summary>
         public bool IsPassword => !IsOAuth;
 
+        /// <summary>设置页账号卡片上的代理说明。</summary>
+        public string ProxySummary => KeeprawMail.Core.Layout.ProxySummary.For(ProxyType, ProxyHost, ProxyPort);
+
 
         /// <summary>
         /// 已保存的密码无法解密（例如换了 Windows 用户或重装系统，DPAPI 无法解密）。

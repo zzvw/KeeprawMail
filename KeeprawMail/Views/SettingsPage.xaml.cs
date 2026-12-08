@@ -23,6 +23,19 @@ namespace KeeprawMail.Views
         public SettingsPage()
         {
             this.InitializeComponent();
+            CategoryList.SelectedIndex = 0;
+        }
+
+        /// <summary>左侧选一个分类，右侧只显示这个分类的设置。</summary>
+        private void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var tag = (CategoryList.SelectedItem as ListViewItem)?.Tag as string;
+            GeneralSection.Visibility = tag == "General" ? Visibility.Visible : Visibility.Collapsed;
+            AccountsSection.Visibility = tag == "Accounts" ? Visibility.Visible : Visibility.Collapsed;
+            ProxySection.Visibility = tag == "Proxy" ? Visibility.Visible : Visibility.Collapsed;
+            PluginsSection.Visibility = tag == "Plugins" ? Visibility.Visible : Visibility.Collapsed;
+            DataSection.Visibility = tag == "Data" ? Visibility.Visible : Visibility.Collapsed;
+            AboutSection.Visibility = tag == "About" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>
@@ -737,11 +750,11 @@ namespace KeeprawMail.Views
                     
                     var proxyTypeCombo = new ComboBox  
                     {
-                        Header = "Proxy Type",
+                        Header = "代理类型",
                         HorizontalAlignment = HorizontalAlignment.Stretch
                     };
-                    proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "Use Global Settings", Tag = "GLOBAL" });
-                    proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "None (Direct Connection)", Tag = "NONE" });
+                    proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "跟随全局代理", Tag = "GLOBAL" });
+                    proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "不使用代理（直接连接）", Tag = "NONE" });
                     proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "HTTP", Tag = "HTTP" });
                     proxyTypeCombo.Items.Add(new ComboBoxItem { Content = "SOCKS5", Tag = "SOCKS5" });
                     
@@ -757,14 +770,14 @@ namespace KeeprawMail.Views
                     
                     var proxyHostBox = new TextBox
                     {
-                        Header = "Proxy Host",
+                        Header = "代理地址",
                         PlaceholderText = "127.0.0.1",
                         Text = account.ProxyHost
                     };
                     
                     var proxyPortBox = new NumberBox
                     {
-                        Header = "Proxy Port",
+                        Header = "代理端口",
                         Value = account.ProxyPort > 0 ? account.ProxyPort : 7890,
                         Minimum = 1,
                         Maximum = 65535,
@@ -773,12 +786,12 @@ namespace KeeprawMail.Views
                     var existingProxyAuth = await Services.AppServices.ProxyCredentials.GetAccountAsync(account.Id);
                     var proxyUsernameBox = new TextBox
                     {
-                        Header = "Proxy Username（可空）",
+                        Header = "代理用户名（可空）",
                         Text = existingProxyAuth?.Username ?? ""
                     };
                     var proxyPasswordBox = new PasswordBox
                     {
-                        Header = "Proxy Password（可空，保存在安全凭据存储）",
+                        Header = "代理密码（可空，保存在安全凭据存储）",
                         Password = existingProxyAuth?.Password ?? ""
                     };
                     

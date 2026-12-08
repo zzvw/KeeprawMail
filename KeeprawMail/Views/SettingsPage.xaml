@@ -8,186 +8,374 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="24" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="24">
-            <TextBlock Text="Settings" FontSize="28" FontWeight="SemiBold"/>
-            
-            <TextBlock Text="General" FontSize="18" FontWeight="SemiBold"/>
-            <StackPanel Spacing="12">
-                <ToggleSwitch x:Name="DarkModeToggle" 
-                              Header="Dark Mode" 
-                              Toggled="DarkModeToggle_Toggled"/>
-                <ToggleSwitch x:Name="NotificationsToggle"
-                              Header="新邮件通知"
-                              Toggled="NotificationsToggle_Toggled"/>
-                <TextBlock x:Name="NotificationErrorText"
-                           Foreground="{ThemeResource SystemErrorTextColor}"
-                           TextWrapping="Wrap"
-                           Visibility="Collapsed"/>
-                <ToggleSwitch x:Name="CloseToTrayToggle"
-                              Header="关闭窗口时最小化到系统托盘继续收信"
-                              Toggled="CloseToTrayToggle_Toggled"/>
-                <ToggleSwitch x:Name="StartupToggle"
-                              Header="开机自动启动"
-                              Toggled="StartupToggle_Toggled"/>
-                <ToggleSwitch x:Name="ConversationGroupingToggle"
-                              Header="按会话合并邮件列表"
-                              Toggled="ConversationGroupingToggle_Toggled"/>
-                <TextBlock Text="服务器不支持 IMAP IDLE 时按这个间隔轮询收件箱；支持 IDLE 的服务器不受这个间隔影响。"
-                           Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                           TextWrapping="Wrap"/>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <NumberBox x:Name="PollMinutesNumberBox"
-                               Header="轮询间隔（分钟）"
-                               Minimum="1"
-                               Maximum="120"
-                               SpinButtonPlacementMode="Inline"
-                               Width="220"/>
-                    <Button Content="保存轮询间隔"
-                            VerticalAlignment="Bottom"
-                            Click="SavePollInterval_Click"/>
-                </StackPanel>
-            </StackPanel>
+    <Page.Resources>
+        <!-- 设置卡片：一行一个设置项，左边说明，右边控件 -->
+        <Style x:Key="SettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="16,12,16,12"/>
+        </Style>
+        <Style x:Key="SettingsSectionTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style x:Key="SettingsHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Style>
+        <Style x:Key="SettingsSwitchStyle" TargetType="ToggleSwitch">
+            <Setter Property="OnContent" Value="开"/>
+            <Setter Property="OffContent" Value="关"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+    </Page.Resources>
 
-            <TextBlock Text="插件与 MCP" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
-            <TextBlock Text="MCP 默认关闭。外部 AI 客户端拿到邮件内容后，可能把内容发送到它自己的云端。KeeprawMail 只能控制哪些内容通过 MCP 离开本程序，不能控制外部客户端之后如何使用这些内容。搜索权限本身能探测正文内容。"
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       TextWrapping="Wrap"/>
-            <StackPanel Spacing="12">
-                <ToggleSwitch x:Name="McpToggle"
-                              Header="启用本机 MCP 服务（不监听 TCP/HTTP 端口）"
-                              Toggled="McpToggle_Toggled"/>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="新建 MCP profile" Click="CreateMcpProfile_Click"/>
-                </StackPanel>
-                <StackPanel x:Name="McpProfilesPanel" Spacing="8"/>
-            </StackPanel>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-            <TextBlock Text="插件" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0"/>
-            <TextBlock Text="插件是独立 exe 进程，不是操作系统沙箱；恶意插件在协议外仍可能做普通桌面软件能做的事。只安装你信任的插件。主程序不内置 AI；不安装或不启用插件时不会启动插件进程，也不会发 AI 请求。"
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       TextWrapping="Wrap"/>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="从文件夹安装插件" Click="InstallPlugin_Click"/>
-            </StackPanel>
-            <StackPanel x:Name="PluginsPanel" Spacing="8"/>
+        <!-- 左侧分类 -->
+        <StackPanel Grid.Column="0" Padding="8,16,4,8" Spacing="8">
+            <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" Margin="12,0,0,4"/>
+            <ListView x:Name="CategoryList" SelectionMode="Single" SelectionChanged="CategoryList_SelectionChanged">
+                <ListViewItem Tag="General">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE713;" FontSize="16"/>
+                        <TextBlock Text="常规"/>
+                    </StackPanel>
+                </ListViewItem>
+                <ListViewItem Tag="Accounts">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE77B;" FontSize="16"/>
+                        <TextBlock Text="账号"/>
+                    </StackPanel>
+                </ListViewItem>
+                <ListViewItem Tag="Proxy">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE774;" FontSize="16"/>
+                        <TextBlock Text="网络代理"/>
+                    </StackPanel>
+                </ListViewItem>
+                <ListViewItem Tag="Plugins">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xEA86;" FontSize="16"/>
+                        <TextBlock Text="插件与 MCP"/>
+                    </StackPanel>
+                </ListViewItem>
+                <ListViewItem Tag="Data">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
+                        <TextBlock Text="备份与数据"/>
+                    </StackPanel>
+                </ListViewItem>
+                <ListViewItem Tag="About">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE946;" FontSize="16"/>
+                        <TextBlock Text="关于"/>
+                    </StackPanel>
+                </ListViewItem>
+            </ListView>
+        </StackPanel>
 
-            <TextBlock Text="备份与数据" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
-            <TextBlock Text="导出备份、从备份恢复、迁移数据目录、导入 .eml / mbox。操作失败会显示原因；移动数据目录后需要重启应用。"
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       TextWrapping="Wrap"
-                       Margin="0,0,0,8"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Stretch">
-                <Button Content="导出备份" Click="ExportBackup_Click"/>
-                <Button Content="从备份恢复" Click="ImportBackup_Click"/>
-                <Button Content="更改数据目录" Click="MoveDataDirectory_Click"/>
-                <Button Content="导入 .eml / mbox" Click="ImportMailFiles_Click"/>
-                <Button Content="导出文件夹" Click="ExportMailbox_Click"/>
-            </StackPanel>
-            <TextBlock x:Name="DataDirectoryText"
-                       TextWrapping="Wrap"
-                       FontSize="12"
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+        <!-- 右侧内容：一次只显示一个分类 -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+            <Grid Padding="24,16,24,24" MaxWidth="900" HorizontalAlignment="Left">
 
-            <TextBlock Text="Accounts" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
-            <TextBlock Text="Manage proxy settings for each account" 
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       TextWrapping="Wrap"
-                       Margin="0,0,0,8"/>
-            <ListView x:Name="AccountsListView" 
-                      SelectionMode="None"
-                      MaxHeight="300"
-                      BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}"
-                      BorderThickness="1"
-                      CornerRadius="4">
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="models:AccountProfile">
-                        <Grid Padding="12,8" ColumnSpacing="12">
+                <StackPanel x:Name="GeneralSection" Spacing="4">
+                    <TextBlock Text="常规" Style="{StaticResource SettingsSectionTitleStyle}"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="{x:Bind Email}" FontWeight="SemiBold"/>
-                                <TextBlock Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                           FontSize="12">
-                                    <Run Text="Proxy: "/>
-                                    <Run Text="{x:Bind ProxyType}"/>
-                                    <Run Text=" "/>
-                                    <Run Text="{x:Bind ProxyHost}"/>
-                                    <Run Text=":"/>
-                                    <Run Text="{x:Bind ProxyPort}"/>
-                                </TextBlock>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="深色模式"/>
+                                <TextBlock Text="窗口和邮件正文都变成深色。" Style="{StaticResource SettingsHintStyle}"/>
                             </StackPanel>
-                            
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                <Button Content="Re-authorize"
-                                        ToolTipService.ToolTip="OAuth 授权失效时，在浏览器中重新授权此账号（账号与本地邮件保留）"
-                                        Visibility="{x:Bind IsOAuth}"
-                                        Click="ReauthorizeAccount_Click"
-                                        Tag="{x:Bind Id}"/>
-                                <Button Content="输入凭据"
-                                        ToolTipService.ToolTip="备份恢复后或更换 Windows 用户后，为密码 / 授权码账号重新输入凭据"
-                                        Visibility="{x:Bind IsPassword}"
-                                        Click="EnterCredential_Click"
-                                        Tag="{x:Bind Id}"/>
-                                <Button Content="下载设置"
-                                        ToolTipService.ToolTip="设置此账号完整下载全部邮件、只下载最近 N 天，以及超过大小先只下邮件头"
-                                        Click="EditDownloadPolicy_Click"
-                                        Tag="{x:Bind Id}"/>
-                                <Button Content="显示名 / 签名"
-                                        ToolTipService.ToolTip="设置发件人显示名与写信签名"
-                                        Click="EditIdentity_Click"
-                                        Tag="{x:Bind Id}"/>
-                                <Button Content="Edit Proxy" 
-                                        Click="EditAccountProxy_Click"
-                                        Tag="{x:Bind Id}"/>
-                                <Button Content="Delete" 
-                                        Click="DeleteAccount_Click"
-                                        Tag="{x:Bind Id}"/>
+                            <ToggleSwitch x:Name="DarkModeToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="DarkModeToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="新邮件通知"/>
+                                <TextBlock x:Name="NotificationErrorText"
+                                           Foreground="{ThemeResource SystemErrorTextColor}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Visibility="Collapsed"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="NotificationsToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="NotificationsToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="关闭窗口时留在系统托盘"/>
+                                <TextBlock Text="窗口关掉后继续收信。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="CloseToTrayToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="CloseToTrayToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="开机自动启动" VerticalAlignment="Center"/>
+                            <ToggleSwitch x:Name="StartupToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="StartupToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="按会话合并邮件列表"/>
+                                <TextBlock Text="同一个话题的来回邮件在列表里合成一行。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="ConversationGroupingToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="ConversationGroupingToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="轮询间隔（分钟）"/>
+                                <TextBlock Text="服务器不支持 IMAP IDLE 时按这个间隔轮询收件箱；支持 IDLE 的服务器不受这个间隔影响。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <NumberBox x:Name="PollMinutesNumberBox"
+                                           Minimum="1"
+                                           Maximum="120"
+                                           SpinButtonPlacementMode="Inline"
+                                           Width="140"/>
+                                <Button Content="保存" Click="SavePollInterval_Click"/>
                             </StackPanel>
                         </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                    </Border>
+                </StackPanel>
 
-            <TextBlock Text="Global Proxy" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
-            <TextBlock Text="Default proxy settings for all accounts (can be overridden per account)" 
-                       Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       TextWrapping="Wrap"
-                       Margin="0,0,0,8"/>
-            <StackPanel Spacing="12">
-                <ComboBox x:Name="ProxyTypeComboBox" 
-                          Header="Proxy Type" 
-                          SelectionChanged="ProxyType_Changed"
-                          HorizontalAlignment="Stretch">
-                    <ComboBoxItem Content="None (Direct Connection)" Tag="NONE" IsSelected="True"/>
-                    <ComboBoxItem Content="HTTP" Tag="HTTP"/>
-                    <ComboBoxItem Content="SOCKS5" Tag="SOCKS5"/>
-                </ComboBox>
-                <TextBox x:Name="ProxyHostTextBox" 
-                         Header="Proxy Host" 
-                         PlaceholderText="127.0.0.1"/>
-                <NumberBox x:Name="ProxyPortNumberBox" 
-                           Header="Proxy Port" 
-                           Value="7890"
-                           Minimum="1"
-                           Maximum="65535"
-                           SpinButtonPlacementMode="Inline"/>
-                <TextBox x:Name="ProxyUsernameTextBox"
-                         Header="Proxy Username（可空）"/>
-                <PasswordBox x:Name="ProxyPasswordBox"
-                             Header="Proxy Password（可空，保存在安全凭据存储）"/>
-                <Button Content="Save Proxy Settings" 
-                        Click="SaveProxy_Click"
-                        Style="{StaticResource AccentButtonStyle}"/>
-            </StackPanel>
-            
-            <TextBlock Text="About" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>
-            <TextBlock Text="Keepraw Mail v0.1.0" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
-        </StackPanel>
+                <StackPanel x:Name="AccountsSection" Spacing="4" Visibility="Collapsed">
+                    <TextBlock Text="账号" Style="{StaticResource SettingsSectionTitleStyle}"/>
+                    <TextBlock Text="点开一个账号可以重新授权或输入凭据、调整下载范围、显示名和签名、单独的代理，或者删除账号。添加账号在左侧导航栏底部。"
+                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
+                    <ListView x:Name="AccountsListView"
+                              SelectionMode="None"
+                              IsItemClickEnabled="False"
+                              ScrollViewer.VerticalScrollMode="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,4"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:AccountProfile">
+                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="12" Padding="0,10,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE715;" FontSize="18" VerticalAlignment="Center"/>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="{x:Bind Email}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{x:Bind ProxySummary}" Style="{StaticResource SettingsHintStyle}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="重新授权"
+                                                ToolTipService.ToolTip="OAuth 授权失效时，在浏览器中重新授权此账号（账号与本地邮件保留）"
+                                                Visibility="{x:Bind IsOAuth}"
+                                                Click="ReauthorizeAccount_Click"
+                                                Tag="{x:Bind Id}"/>
+                                        <Button Content="输入凭据"
+                                                ToolTipService.ToolTip="备份恢复后或更换 Windows 用户后，为密码 / 授权码账号重新输入凭据"
+                                                Visibility="{x:Bind IsPassword}"
+                                                Click="EnterCredential_Click"
+                                                Tag="{x:Bind Id}"/>
+                                        <Button Content="下载设置"
+                                                ToolTipService.ToolTip="设置此账号完整下载全部邮件、只下载最近 N 天，以及超过大小先只下邮件头"
+                                                Click="EditDownloadPolicy_Click"
+                                                Tag="{x:Bind Id}"/>
+                                        <Button Content="显示名 / 签名"
+                                                ToolTipService.ToolTip="设置发件人显示名与写信签名"
+                                                Click="EditIdentity_Click"
+                                                Tag="{x:Bind Id}"/>
+                                        <Button Content="代理"
+                                                ToolTipService.ToolTip="让这个账号使用单独的代理，或者跟随全局代理"
+                                                Click="EditAccountProxy_Click"
+                                                Tag="{x:Bind Id}"/>
+                                        <Button Content="删除账号"
+                                                Click="DeleteAccount_Click"
+                                                Tag="{x:Bind Id}"/>
+                                    </StackPanel>
+                                </Expander>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+
+                <StackPanel x:Name="ProxySection" Spacing="4" Visibility="Collapsed">
+                    <TextBlock Text="网络代理" Style="{StaticResource SettingsSectionTitleStyle}"/>
+                    <TextBlock Text="所有账号默认使用这里的代理；单个账号可以在“账号”里另外设置。"
+                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <ComboBox x:Name="ProxyTypeComboBox"
+                                      Header="代理类型"
+                                      SelectionChanged="ProxyType_Changed"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="不使用代理（直接连接）" Tag="NONE" IsSelected="True"/>
+                                <ComboBoxItem Content="HTTP" Tag="HTTP"/>
+                                <ComboBoxItem Content="SOCKS5" Tag="SOCKS5"/>
+                            </ComboBox>
+                            <TextBox x:Name="ProxyHostTextBox"
+                                     Header="代理地址"
+                                     PlaceholderText="127.0.0.1"/>
+                            <NumberBox x:Name="ProxyPortNumberBox"
+                                       Header="代理端口"
+                                       Value="7890"
+                                       Minimum="1"
+                                       Maximum="65535"
+                                       SpinButtonPlacementMode="Inline"/>
+                            <TextBox x:Name="ProxyUsernameTextBox"
+                                     Header="代理用户名（可空）"/>
+                            <PasswordBox x:Name="ProxyPasswordBox"
+                                         Header="代理密码（可空，保存在安全凭据存储）"/>
+                            <Button Content="保存代理设置"
+                                    Click="SaveProxy_Click"
+                                    Style="{StaticResource AccentButtonStyle}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PluginsSection" Spacing="4" Visibility="Collapsed">
+                    <TextBlock Text="插件与 MCP" Style="{StaticResource SettingsSectionTitleStyle}"/>
+
+                    <TextBlock Text="MCP" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                    <TextBlock Text="MCP 默认关闭。外部 AI 客户端拿到邮件内容后，可能把内容发送到它自己的云端。KeeprawMail 只能控制哪些内容通过 MCP 离开本程序，不能控制外部客户端之后如何使用这些内容。搜索权限本身能探测正文内容。"
+                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="启用本机 MCP 服务"/>
+                                <TextBlock Text="不监听 TCP/HTTP 端口。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="McpToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="McpToggle_Toggled"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Button Content="新建 MCP profile" Click="CreateMcpProfile_Click"/>
+                            <StackPanel x:Name="McpProfilesPanel" Spacing="8"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="插件" FontSize="16" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                    <TextBlock Text="插件是独立 exe 进程，不是操作系统沙箱；恶意插件在协议外仍可能做普通桌面软件能做的事。只安装你信任的插件。主程序不内置 AI；不安装或不启用插件时不会启动插件进程，也不会发 AI 请求。"
+                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Button Content="从文件夹安装插件" Click="InstallPlugin_Click"/>
+                            <StackPanel x:Name="PluginsPanel" Spacing="8"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="DataSection" Spacing="4" Visibility="Collapsed">
+                    <TextBlock Text="备份与数据" Style="{StaticResource SettingsSectionTitleStyle}"/>
+                    <TextBlock Text="操作失败会显示原因。" Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="数据目录"/>
+                                <TextBlock x:Name="DataDirectoryText" Style="{StaticResource SettingsHintStyle}" IsTextSelectionEnabled="True"/>
+                                <TextBlock Text="移动数据目录后需要重启应用。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="更改数据目录" VerticalAlignment="Center" Click="MoveDataDirectory_Click"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="备份"/>
+                                <TextBlock Text="把账号、邮件和设置导出到一个文件夹，或者从备份文件夹恢复。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Content="导出备份" Click="ExportBackup_Click"/>
+                                <Button Content="从备份恢复" Click="ImportBackup_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="邮件文件"/>
+                                <TextBlock Text="导入 .eml / mbox 文件，或者把一个文件夹里的邮件导出。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Content="导入 .eml / mbox" Click="ImportMailFiles_Click"/>
+                                <Button Content="导出文件夹" Click="ExportMailbox_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="AboutSection" Spacing="4" Visibility="Collapsed">
+                    <TextBlock Text="关于" Style="{StaticResource SettingsSectionTitleStyle}"/>
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Keepraw Mail v0.1.0"/>
+                            <TextBlock Text="本地优先的 Windows 邮件客户端。邮件保存在本机，不需要注册账号，不上传任何数据。" Style="{StaticResource SettingsHintStyle}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Page>

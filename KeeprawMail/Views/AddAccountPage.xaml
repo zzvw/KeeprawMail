@@ -7,7 +7,17 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="24">
+    <Page.Resources>
+        <Style x:Key="FormCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Padding="24,16,24,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -27,7 +37,9 @@
 
         <!-- 表单区域 -->
         <ScrollViewer Grid.Row="1">
-            <StackPanel Spacing="16" MaxWidth="600" HorizontalAlignment="Left">
+            <StackPanel Spacing="8" Width="640" HorizontalAlignment="Left">
+                <Border Style="{StaticResource FormCardStyle}">
+                <StackPanel Spacing="12">
                 <!-- 服务商选择 -->
                 <TextBlock Text="邮箱服务商" FontWeight="SemiBold"/>
                 <ComboBox x:Name="ProviderComboBox" 
@@ -69,9 +81,14 @@
                         Click="OAuthLoginButton_Click"
                         Visibility="Collapsed"
                         Height="40"/>
+                </StackPanel>
+                </Border>
 
                 <!-- IMAP 设置 -->
-                <TextBlock Text="IMAP 服务器" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                <TextBlock Text="服务器" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                <Border Style="{StaticResource FormCardStyle}">
+                <StackPanel Spacing="12">
+                <TextBlock Text="IMAP 服务器" FontWeight="SemiBold"/>
                 <TextBox x:Name="ImapServerTextBox" PlaceholderText="imap.example.com"/>
                 
                 <TextBlock Text="IMAP 端口" FontWeight="SemiBold"/>
@@ -82,7 +99,7 @@
                            SpinButtonPlacementMode="Inline"/>
 
                 <!-- SMTP 设置 -->
-                <TextBlock Text="SMTP 服务器" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                <TextBlock Text="SMTP 服务器" FontWeight="SemiBold"/>
                 <TextBox x:Name="SmtpServerTextBox" PlaceholderText="smtp.example.com"/>
                 
                 <TextBlock Text="SMTP 端口" FontWeight="SemiBold"/>
@@ -91,23 +108,26 @@
                            Minimum="1" 
                            Maximum="65535"
                            SpinButtonPlacementMode="Inline"/>
+                </StackPanel>
+                </Border>
 
                 <!-- 代理配置区域 -->
-                <TextBlock Text="Proxy Settings (Optional)" 
-                           FontSize="16" 
-                           FontWeight="SemiBold" 
-                           Margin="0,16,0,0"/>
-                <TextBlock Text="Leave as 'Use Global Settings' to inherit from Settings page" 
-                           Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,4"/>
+                <TextBlock Text="代理（可选）"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           Margin="0,12,0,0"/>
+                <TextBlock Text="保持“跟随全局代理”就使用设置页里的代理。"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap"/>
+                <Border Style="{StaticResource FormCardStyle}">
                 <StackPanel Spacing="12">
                     <ComboBox x:Name="AccountProxyTypeComboBox" 
-                              Header="Proxy Type" 
+                              Header="代理类型" 
                               SelectionChanged="AccountProxyType_Changed"
                               HorizontalAlignment="Stretch">
-                        <ComboBoxItem Content="Use Global Settings" Tag="GLOBAL" IsSelected="True"/>
-                        <ComboBoxItem Content="None (Direct Connection)" Tag="NONE"/>
+                        <ComboBoxItem Content="跟随全局代理" Tag="GLOBAL" IsSelected="True"/>
+                        <ComboBoxItem Content="不使用代理（直接连接）" Tag="NONE"/>
                         <ComboBoxItem Content="HTTP" Tag="HTTP"/>
                         <ComboBoxItem Content="SOCKS5" Tag="SOCKS5"/>
                     </ComboBox>
@@ -135,23 +155,24 @@
                     </InfoBar>
                     
                     <TextBox x:Name="AccountProxyHostTextBox" 
-                             Header="Proxy Host" 
+                             Header="代理地址" 
                              PlaceholderText="127.0.0.1"
                              IsEnabled="False"/>
                     <NumberBox x:Name="AccountProxyPortNumberBox" 
-                               Header="Proxy Port" 
+                               Header="代理端口" 
                                Value="7890" 
                                Minimum="1" 
                                Maximum="65535"
                                SpinButtonPlacementMode="Inline"
                                IsEnabled="False"/>
                     <TextBox x:Name="AccountProxyUsernameTextBox"
-                             Header="Proxy Username（可空）"
+                             Header="代理用户名（可空）"
                              IsEnabled="False"/>
                     <PasswordBox x:Name="AccountProxyPasswordBox"
-                                 Header="Proxy Password（可空，保存在安全凭据存储）"
+                                 Header="代理密码（可空，保存在安全凭据存储）"
                                  IsEnabled="False"/>
                 </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
 
@@ -160,7 +181,7 @@
                     Orientation="Horizontal" 
                     HorizontalAlignment="Right" 
                     Spacing="12" 
-                    Margin="0,24,0,0">
+                    Margin="0,16,0,0">
             <Button Content="取消" 
                     Click="CancelButton_Click" 
                     MinWidth="100"/>
