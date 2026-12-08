@@ -5,47 +5,79 @@
     xmlns:local="using:KeeprawMail"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:models="using:KeeprawMail.Models"
     mc:Ignorable="d">
 
-    <Grid DataContext="{x:Bind ViewModel, Mode=OneTime}">
-        <Grid.ColumnDefinitions>
-            <!-- Column 0: Navigation Rail -->
-            <ColumnDefinition Width="Auto"/>
-            <!-- Column 1: Main Content -->
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
+    <Grid x:Name="RootGrid" DataContext="{x:Bind ViewModel, Mode=OneTime}">
+        <!-- Ctrl+E：把焦点移到标题栏里的搜索框 -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="E" Invoked="FocusSearch_Invoked"/>
+        </Grid.KeyboardAccelerators>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-        <!-- A. Navigation Rail -->
-        <Grid Grid.Column="0" Background="{ThemeResource SystemControlPageBackgroundChromeLowBrush}" Width="48" Padding="0,12,0,12">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/> <!-- Top: Accounts -->
-                <RowDefinition Height="*"/>    <!-- Spacer -->
-                <RowDefinition Height="Auto"/> <!-- Bottom: Settings -->
-            </Grid.RowDefinitions>
+        <!-- 标题栏：整条可拖动窗口；按钮和搜索框所在的区域在代码里标成可点击 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <!-- 给系统的最小化 / 最大化 / 关闭按钮留位置 -->
+                <ColumnDefinition x:Name="CaptionButtonsColumn" Width="138"/>
+            </Grid.ColumnDefinitions>
 
-            <!-- Top: Account Switcher -->
-            <StackPanel Grid.Row="0" Spacing="12" HorizontalAlignment="Center">
-                <!-- Active Account Indicator -->
-                <Button Background="Transparent" BorderThickness="0" Click="UserButton_Click" ToolTipService.ToolTip="Mail">
-                    <PersonPicture DisplayName="User" Initials="U" Width="32" Height="32"/>
+            <StackPanel x:Name="TitleBarButtons" Grid.Column="0" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0" VerticalAlignment="Center">
+                <Button x:Name="BackButton"
+                        Style="{StaticResource TitleBarButtonStyle}"
+                        Visibility="Collapsed"
+                        ToolTipService.ToolTip="返回邮件"
+                        Click="BackButton_Click">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14"/>
                 </Button>
-                <!-- Other Accounts (Placeholder) -->
-                <FontIcon Glyph="&#xE77B;" FontSize="20" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+                <Button x:Name="NavToggleButton"
+                        Style="{StaticResource TitleBarButtonStyle}"
+                        ToolTipService.ToolTip="折叠 / 展开导航栏"
+                        Click="NavToggleButton_Click">
+                    <FontIcon Glyph="&#xE700;" FontSize="14"/>
+                </Button>
+                <Button x:Name="ListToggleButton"
+                        Style="{StaticResource TitleBarButtonStyle}"
+                        ToolTipService.ToolTip="隐藏 / 显示邮件列表（隐藏后阅读区占满）"
+                        Click="ListToggleButton_Click">
+                    <FontIcon Glyph="&#xE89F;" FontSize="14"/>
+                </Button>
             </StackPanel>
 
-            <!-- Bottom: Actions -->
-            <StackPanel Grid.Row="2" Spacing="16" HorizontalAlignment="Center">
-                <Button Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Add Account" Click="AddAccountButton_Click">
-                    <FontIcon Glyph="&#xE710;" FontSize="16"/>
-                </Button>
-                <Button Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Settings" Click="SettingsButton_Click">
-                    <FontIcon Glyph="&#xE713;" FontSize="16"/>
-                </Button>
+            <TextBlock Grid.Column="1"
+                       Text="Keepraw Mail"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       VerticalAlignment="Center"
+                       Margin="10,0,16,0"/>
+
+            <!-- 按 Enter 或点放大镜提交搜索；清空回到当前文件夹的普通列表。只搜索本机已同步的邮件。 -->
+            <StackPanel x:Name="SearchHost" Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <AutoSuggestBox x:Name="SearchBox"
+                                Width="420"
+                                PlaceholderText="搜索正文、主题、联系人、附件名（Ctrl+E）"
+                                QueryIcon="Find"
+                                ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人、收件人、抄送、完整正文和附件文件名。&#x0a;可用 in:文件夹 指定文件夹，也可按下右边的“仅当前文件夹”。"
+                                Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
+                                QuerySubmitted="SearchBox_QuerySubmitted"/>
+                <ToggleButton IsChecked="{x:Bind ViewModel.SearchOnlyCurrentFolder, Mode=TwoWay}"
+                              Height="32"
+                              Padding="8,0"
+                              ToolTipService.ToolTip="只在当前文件夹里搜索">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="13"/>
+                        <TextBlock Text="仅当前文件夹" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </ToggleButton>
             </StackPanel>
         </Grid>
 
-        <!-- Main Content Area -->
-        <Frame x:Name="ContentFrame" Grid.Column="1"/>
+        <Frame x:Name="ContentFrame" Grid.Row="1" Navigated="ContentFrame_Navigated"/>
     </Grid>
 </Window>

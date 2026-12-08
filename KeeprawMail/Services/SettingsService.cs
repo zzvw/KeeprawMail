@@ -46,6 +46,7 @@ namespace KeeprawMail.Services
         private const string CloseToTrayKey = "CloseToTray";
         private const string AutoReceivePollMinutesKey = "AutoReceivePollMinutes";
         private const string McpEnabledKey = "McpEnabled";
+        private const string PaneLayoutKey = "PaneLayout";
 
         /// <summary>
         /// 主题变更事件
@@ -181,6 +182,12 @@ namespace KeeprawMail.Services
             var value = await _dbContext.GetSettingAsync(CloseToTrayKey);
             return !string.Equals(value, "0", System.StringComparison.Ordinal);
         }
+
+        public async Task<Core.Layout.PaneLayout> GetPaneLayoutAsync() =>
+            Core.Layout.PaneLayout.Parse(await _dbContext.GetSettingAsync(PaneLayoutKey));
+
+        public async Task SavePaneLayoutAsync(Core.Layout.PaneLayout layout) =>
+            await _dbContext.SaveSettingAsync(PaneLayoutKey, layout.Serialize());
 
         public async Task SaveCloseToTrayAsync(bool enabled) =>
             await _dbContext.SaveSettingAsync(CloseToTrayKey, enabled ? "1" : "0");

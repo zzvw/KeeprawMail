@@ -36,6 +36,86 @@ namespace KeeprawMail.Views
             public System.Threading.SemaphoreSlim SaveLock { get; } = new(1, 1);
         }
 
+        private Core.Layout.PaneLayout _layout = Core.Layout.PaneLayout.Default;
+
+        /// <summary>把 _layout 里的宽度和折叠状态套到界面上。</summary>
+        private void ApplyPaneLayout()
+        {
+            NavColumn.Width = new GridLength(_layout.EffectiveNavWidth);
+            NavExpandedPanel.Visibility = _layout.NavCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            NavCompactPanel.Visibility = _layout.NavCollapsed ? Visibility.Visible : Visibility.Collapsed;
+            NavSplitter.Visibility = NavExpandedPanel.Visibility;
+
+            ListColumn.Width = new GridLength(_layout.EffectiveListWidth);
+            ListPane.Visibility = _layout.ListCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            ListSplitter.Visibility = ListPane.Visibility;
+        }
+
+        private async System.Threading.Tasks.Task SavePaneLayoutAsync()
+        {
+            try
+            {
+                await App.SettingsService.SavePaneLayoutAsync(_layout);
+            }
+            catch (Exception ex)
+            {
+                ViewModel.StatusMessage = "保存分栏宽度失败：" + ex.Message;
+            }
+        }
+
+        /// <summary>标题栏按钮：导航栏在完整和只剩图标之间切换。</summary>
+        public System.Threading.Tasks.Task ToggleNavPaneAsync()
+        {
+            _layout = _layout with { NavCollapsed = !_layout.NavCollapsed };
+            ApplyPaneLayout();
+            return SavePaneLayoutAsync();
+        }
+
+        /// <summary>标题栏按钮：隐藏 / 显示邮件列表，隐藏后阅读区占满。</summary>
+        public System.Threading.Tasks.Task ToggleListPaneAsync()
+        {
+            _layout = _layout with { ListCollapsed = !_layout.ListCollapsed };
+            ApplyPaneLayout();
+            return SavePaneLayoutAsync();
+        }
+
+        private void NavSplitter_Dragged(object? sender, double delta)
+        {
+            _layout = _layout.DragNav(delta);
+            ApplyPaneLayout();
+        }
+
+        private void ListSplitter_Dragged(object? sender, double delta)
+        {
+            _layout = _layout.DragList(delta);
+            ApplyPaneLayout();
+        }
+
+        private async void Splitter_DragCompleted(object? sender, EventArgs e) => await SavePaneLayoutAsync();
+
+        private async void MailPage_Loaded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _layout = await App.SettingsService.GetPaneLayoutAsync();
+            }
+            catch (Exception ex)
+            {
+                ViewModel.StatusMessage = "读取分栏宽度失败，已使用默认宽度：" + ex.Message;
+            }
+            ApplyPaneLayout();
+        }
+
+        private void AddAccountButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (App.MainWindowInstance is MainWindow window) window.ShowAddAccount();
+        }
+
+        private void SettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (App.MainWindowInstance is MainWindow window) window.ShowSettings();
+        }
+
         public MailPage()
         {
             this.InitializeComponent();
@@ -50,6 +130,7 @@ namespace KeeprawMail.Views
             ViewModel.SyncFinishedWithProblems += OnSyncFinishedWithProblems;
             ViewModel.MailOperationFailed += OnMailOperationFailed;
             ViewModel.MailEntriesRemoved += OnMailEntriesRemoved;
+            this.Loaded += MailPage_Loaded;
             this.Unloaded += (s, e) =>
             {
                 UninitializePluginUi();
@@ -197,21 +278,6 @@ namespace KeeprawMail.Views
                 SyncEmailList();
         }
 
-        /// <summary>按 Enter 或点击搜索图标：在本地数据库中搜索（不连接邮件服务器）。</summary>
-        private async void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
-        {
-            try
-            {
-                await ViewModel.SubmitSearchAsync(args.QueryText);
-            }
-            catch (Exception ex)
-            {
-                // ViewModel 已处理所有已知错误；这里只是保底，避免 async void 让应用崩溃
-                DiagnosticLog.Write("search", $"submit crashed: {ex.GetType().Name}");
-                ViewModel.StatusMessage = "搜索失败，请重试。";
-            }
-        }
-
         /// <summary>发件箱状态入口：列出未完成的邮件与失败原因，可把所有失败重新放回队列。</summary>
         private async void OutboxButton_Click(object sender, RoutedEventArgs e)
         {
@@ -245,13 +311,6 @@ namespace KeeprawMail.Views
                 if (choice == ContentDialogResult.None) continue;
                 await ViewModel.ResolveUnconfirmedOutboxAsync(item.Id, resend: choice == ContentDialogResult.Primary);
             }
-        }
-
-        /// <summary>Ctrl+E：聚焦搜索框并选中已有内容。</summary>
-        private void FocusSearch_Invoked(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender, Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
-        {
-            args.Handled = true;
-            SearchBox.Focus(FocusState.Keyboard);
         }
 
         /// <summary>

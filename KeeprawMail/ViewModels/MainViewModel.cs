@@ -199,7 +199,7 @@ namespace KeeprawMail.ViewModels
                 IsAllInbox = true,
                 DisplayName = "全部收件箱",
                 UnreadCount = inboxUnread,
-                ItemPadding = new Microsoft.UI.Xaml.Thickness(8, 6, 8, 6),
+                ItemPadding = new Microsoft.UI.Xaml.Thickness(4, 8, 4, 8),
             };
             FolderItems.Add(allInbox);
 
@@ -213,7 +213,7 @@ namespace KeeprawMail.ViewModels
                     IsHeader = true,
                     AccountId = account.Id,
                     DisplayName = account.Email,
-                    ItemPadding = new Microsoft.UI.Xaml.Thickness(8, 10, 8, 4),
+                    ItemPadding = new Microsoft.UI.Xaml.Thickness(4, 14, 4, 4),
                 });
                 foreach (var mailbox in rows)
                 {
@@ -223,9 +223,10 @@ namespace KeeprawMail.ViewModels
                         Key = account.Id + "\n" + mailbox.Name,
                         AccountId = account.Id,
                         Mailbox = mailbox.Name,
+                        Role = mailbox.Role,
                         DisplayName = EmailMessage.MailboxDisplayName(mailbox.Name),
                         UnreadCount = count,
-                        ItemPadding = new Microsoft.UI.Xaml.Thickness(22, 5, 8, 5),
+                        ItemPadding = new Microsoft.UI.Xaml.Thickness(16, 6, 4, 6),
                     });
                 }
             }
