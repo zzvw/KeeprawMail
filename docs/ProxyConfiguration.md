@@ -11,6 +11,7 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
 | OAuth Token 交换（登录） | ✅ |
 | OAuth Token 刷新 | ✅ |
 | Google 用户信息请求（获取邮箱地址） | ✅ |
+| 阅读页远程图片（用户点“显示图片”后） | ✅ 由主程序按该邮件所属账号的代理下载，只允许 HTTPS；阅读页本身不联网 |
 | Microsoft ID Token 邮箱识别 | 本机解析，无网络请求 |
 | 系统浏览器中的 Google / Microsoft 登录页 | ❌ 由浏览器 / 系统代理决定，本应用无法控制 |
 | 登录回调 `http://127.0.0.1:<端口>/`（Google）或 `http://localhost:<端口>/`（Microsoft） | ❌ 本机回环，不需要代理 |

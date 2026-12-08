@@ -163,7 +163,7 @@ public class ReaderDocumentTests : IDisposable
 
         var allowed = ReaderDocument.Build("s", "n", "a", "d", body, true, allowRemoteImages: true);
         Assert.Contains("src=\"https://tracker.example/pixel.gif\"", allowed);
-        Assert.Contains("img-src data: https: http:", allowed);
+        Assert.Contains("img-src data: https:;", allowed);
         Assert.DoesNotContain("已阻止远程图片", allowed);
     }
 

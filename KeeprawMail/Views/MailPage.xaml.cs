@@ -519,6 +519,47 @@ namespace KeeprawMail.Views
                 settings.IsPasswordAutosaveEnabled = false;
                 settings.IsGeneralAutofillEnabled = false;
 
+                // 阅读页自己不联网：http/https 请求一律由这里接管。用户允许显示图片时，
+                // 图片由主程序按该账号生效的代理下载；其余请求全部拒绝。
+                stage = "解析图片代理";
+                var imageAccount = ViewModel.Accounts.First(a => a.Id == email.AccountId);
+                var imageProxy = showRemoteImages ? await Services.AppServices.ResolveProxyAsync(imageAccount) : null;
+                var failedImages = 0;
+                core.AddWebResourceRequestedFilter("http://*", CoreWebView2WebResourceContext.All);
+                core.AddWebResourceRequestedFilter("https://*", CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested += async (s, e) =>
+                {
+                    var deferral = e.GetDeferral();
+                    try
+                    {
+                        if (imageProxy is null || e.ResourceContext != CoreWebView2WebResourceContext.Image)
+                        {
+                            e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "");
+                            return;
+                        }
+                        var image = await Services.AppServices.RemoteImages.FetchAsync(e.Request.Uri, imageProxy);
+                        var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                        using (var writer = new Windows.Storage.Streams.DataWriter(stream))
+                        {
+                            writer.WriteBytes(image.Bytes);
+                            await writer.StoreAsync();
+                            writer.DetachStream();
+                        }
+                        stream.Seek(0);
+                        e.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: " + image.ContentType);
+                    }
+                    catch (Exception ex) when (ex is RemoteImageException or System.Net.Http.HttpRequestException or TaskCanceledException or System.IO.IOException)
+                    {
+                        e.Response = core.Environment.CreateWebResourceResponse(null, 502, "Failed", "");
+                        failedImages++;
+                        ViewModel.StatusMessage = $"有 {failedImages} 张远程图片没有显示：{ex.Message}";
+                    }
+                    finally
+                    {
+                        deferral.Complete();
+                    }
+                };
+
                 stage = "写入阅读页面";
                 var cache = Data.AppPaths.ReaderCache;
                 // 文件名 = SHA-256(邮件 ID)；邮件 ID 含 | : / 等 Windows 禁用字符，不能直接用作文件名
