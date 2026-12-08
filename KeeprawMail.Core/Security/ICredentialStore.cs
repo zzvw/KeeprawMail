@@ -15,6 +15,8 @@ public static class CredentialKeys
 {
     public static string Password(string accountId) => $"account/{accountId}/password";
     public static string OAuthTokens(string accountId) => $"account/{accountId}/oauth";
+    public static string GlobalProxyAuth => "proxy/global/auth";
+    public static string AccountProxyAuth(string accountId) => $"proxy/account/{accountId}/auth";
 }
 
 /// <summary>把明文字节加密/解密。Windows 上为 DPAPI(CurrentUser)。</summary>

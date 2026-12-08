@@ -17,9 +17,11 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # 公开 CI 不配置任何真实 Gmail OAuth 凭据；测试全部使用本地模拟服务。
+  # 公开 CI 不配置任何真实 OAuth 凭据；测试全部使用本地模拟服务。
   KEEPRAWMAIL_GOOGLE_CLIENT_ID: ""
   KEEPRAWMAIL_GOOGLE_CLIENT_SECRET: ""
+  KEEPRAWMAIL_MICROSOFT_CLIENT_ID: ""
+  KEEPRAWMAIL_MICROSOFT_CLIENT_SECRET: ""
 
 jobs:
   core-linux:

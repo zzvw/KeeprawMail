@@ -19,7 +19,7 @@ public enum ProxyKind
 /// <summary>
 /// 一个具体的、已解析好的代理端点（不含"继承"语义）。
 /// </summary>
-public sealed record ProxyEndpoint(ProxyKind Kind, string Host, int Port)
+public sealed record ProxyEndpoint(ProxyKind Kind, string Host, int Port, string? Username = null, string? Password = null)
 {
     public static ProxyEndpoint Direct { get; } = new(ProxyKind.Direct, string.Empty, 0);
 
@@ -41,6 +41,9 @@ public sealed record ProxyEndpoint(ProxyKind Kind, string Host, int Port)
         if (Port is < 1 or > 65535)
             throw new ProxyConfigurationException($"{Kind} 代理端口 {Port} 无效（应为 1-65535）。");
 
+        if (string.IsNullOrEmpty(Username) && !string.IsNullOrEmpty(Password))
+            throw new ProxyConfigurationException($"{Kind} 代理填写了密码但缺少用户名。");
+
         return this;
     }
 
@@ -60,6 +63,7 @@ public sealed record ProxyEndpoint(ProxyKind Kind, string Host, int Port)
         return host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
     }
 
+    // 不把用户名 / 密码写进字符串，避免误入日志。
     public override string ToString() => Kind == ProxyKind.Direct ? "DIRECT" : $"{Kind}://{Host}:{Port}";
 }
 

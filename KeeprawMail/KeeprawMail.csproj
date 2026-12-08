@@ -20,7 +20,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.79.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
     <!-- WindowsAppSDK 1.6 自带的 WebView2 1.0.2651.64 只有 net6.0 投影程序集，Native AOT 发布时产生 IL2104/IL3053；
          1.0.4258.31 提供 net8.0 的 AOT 兼容投影。 -->

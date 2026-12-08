@@ -91,54 +91,98 @@ public abstract class TestProxyBase : IAsyncDisposable
 public sealed class TestHttpProxy : TestProxyBase
 {
     public int RejectedNonHttp;
+    public string? RequiredUsername { get; set; }
+    public string? RequiredPassword { get; set; }
+    public int ValidAuth;
+    public int InvalidAuth;
 
     protected override async Task HandleAsync(NetworkStream client, CancellationToken ct)
     {
-        var first = new byte[1];
-        if (await client.ReadAsync(first, ct) == 0) return;
-        if (first[0] == 0x05 || first[0] == 0x04)
+        while (true)
         {
-            Interlocked.Increment(ref RejectedNonHttp);
-            return; // 纯 HTTP 代理不认识 SOCKS
-        }
+            var first = new byte[1];
+            if (await client.ReadAsync(first, ct) == 0) return;
+            if (first[0] == 0x05 || first[0] == 0x04)
+            {
+                Interlocked.Increment(ref RejectedNonHttp);
+                return; // 纯 HTTP 代理不认识 SOCKS
+            }
 
-        var requestLine = (char)first[0] + await ReadLineAsync(client, ct);
-        var headers = new List<string>();
-        string line;
-        while ((line = await ReadLineAsync(client, ct)).Length > 0)
-            headers.Add(line);
+            var requestLine = (char)first[0] + await ReadLineAsync(client, ct);
+            var headers = new List<string>();
+            string line;
+            while ((line = await ReadLineAsync(client, ct)).Length > 0)
+                headers.Add(line);
 
-        var parts = requestLine.Split(' ');
-        if (parts[0] == "CONNECT")
-        {
-            var hp = parts[1].Split(':');
-            var local = Resolve(hp[0], int.Parse(hp[1]));
-            using var upstream = new TcpClient();
-            await upstream.ConnectAsync(IPAddress.Loopback, local, ct);
-            var ok = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
-            await client.WriteAsync(ok, ct);
-            await PipeAsync(client, upstream.GetStream(), ct);
+            var parts = requestLine.Split(' ');
+            if (parts.Length < 3) return;
+            var contentLength = headers
+                .Select(h => h.Split(':', 2))
+                .Where(p => p.Length == 2 && p[0].Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                .Select(p => int.TryParse(p[1].Trim(), out var n) ? n : 0)
+                .FirstOrDefault();
+
+            if (!CheckAuth(headers))
+            {
+                Interlocked.Increment(ref InvalidAuth);
+                // 客户端可能在读 407 前已经把请求体发出；先按 Content-Length 丢弃，避免它污染下一条请求行。
+                if (contentLength > 0)
+                {
+                    var skip = new byte[Math.Min(contentLength, 8192)];
+                    var left = contentLength;
+                    while (left > 0)
+                    {
+                        var n = await client.ReadAsync(skip.AsMemory(0, Math.Min(skip.Length, left)), ct);
+                        if (n == 0) return;
+                        left -= n;
+                    }
+                }
+                var challenge = Encoding.ASCII.GetBytes("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nProxy-Connection: keep-alive\r\nContent-Length: 0\r\n\r\n");
+                await client.WriteAsync(challenge, ct);
+                continue;
+            }
+            if (RequiredUsername is not null) Interlocked.Increment(ref ValidAuth);
+
+            if (parts[0] == "CONNECT")
+            {
+                var hp = parts[1].Split(':');
+                var local = Resolve(hp[0], int.Parse(hp[1]));
+                using var upstream = new TcpClient();
+                await upstream.ConnectAsync(IPAddress.Loopback, local, ct);
+                var ok = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                await client.WriteAsync(ok, ct);
+                await PipeAsync(client, upstream.GetStream(), ct);
+                return;
+            }
+            else
+            {
+                var uri = new Uri(parts[1]);
+                var local = Resolve(uri.Host, uri.Port);
+                using var upstream = new TcpClient();
+                await upstream.ConnectAsync(IPAddress.Loopback, local, ct);
+                var us = upstream.GetStream();
+                var sb = new StringBuilder();
+                sb.Append($"{parts[0]} {uri.PathAndQuery} {parts[2]}\r\n");
+                foreach (var h in headers)
+                    if (!h.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)) sb.Append(h).Append("\r\n");
+                sb.Append("\r\n");
+                await us.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
+                await PipeAsync(client, us, ct);
+                return;
+            }
         }
-        else
-        {
-            var uri = new Uri(parts[1]);
-            var local = Resolve(uri.Host, uri.Port);
-            using var upstream = new TcpClient();
-            await upstream.ConnectAsync(IPAddress.Loopback, local, ct);
-            var us = upstream.GetStream();
-            var sb = new StringBuilder();
-            sb.Append($"{parts[0]} {uri.PathAndQuery} {parts[2]}\r\n");
-            foreach (var h in headers)
-                if (!h.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)) sb.Append(h).Append("\r\n");
-            sb.Append("\r\n");
-            await us.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
-            await PipeAsync(client, us, ct);
-        }
+    }
+
+    private bool CheckAuth(List<string> headers)
+    {
+        if (RequiredUsername is null) return true;
+        var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(RequiredUsername + ":" + (RequiredPassword ?? "")));
+        return headers.Any(h => h.Equals("Proxy-Authorization: " + expected, StringComparison.OrdinalIgnoreCase));
     }
 }
 
 /// <summary>
-/// 最小 SOCKS5 服务器（RFC 1928，无认证，CONNECT，支持域名/IPv4）。
+/// 最小 SOCKS5 服务器（RFC 1928，CONNECT，支持域名/IPv4，可选用户名/密码认证）。
 /// 会拒绝 HTTP 请求，用于证明"HTTP 代理配置不会发 SOCKS，SOCKS5 配置确实在说 SOCKS5"。
 /// </summary>
 public sealed class TestSocks5Proxy : TestProxyBase
@@ -147,6 +191,10 @@ public sealed class TestSocks5Proxy : TestProxyBase
 
     /// <summary>为 true 时只接受用户名/密码认证（方法 0x02）；客户端不提供时回 0xFF（无可接受方法）。</summary>
     public bool RequireAuth { get; set; }
+    public string? ExpectedUsername { get; set; }
+    public string? ExpectedPassword { get; set; }
+    public int ValidAuth;
+    public int InvalidAuth;
 
     protected override async Task HandleAsync(NetworkStream s, CancellationToken ct)
     {
@@ -161,10 +209,36 @@ public sealed class TestSocks5Proxy : TestProxyBase
         await s.ReadExactlyAsync(methods, ct);
         if (RequireAuth)
         {
-            await s.WriteAsync(new byte[] { 0x05, 0xFF }, ct);
-            return;
+            if (!methods.Contains((byte)0x02))
+            {
+                await s.WriteAsync(new byte[] { 0x05, 0xFF }, ct);
+                return;
+            }
+            await s.WriteAsync(new byte[] { 0x05, 0x02 }, ct);
+            var verLen = new byte[2];
+            await s.ReadExactlyAsync(verLen, ct); // VER ULEN
+            var user = new byte[verLen[1]];
+            await s.ReadExactlyAsync(user, ct);
+            var plen = new byte[1];
+            await s.ReadExactlyAsync(plen, ct);
+            var pass = new byte[plen[0]];
+            await s.ReadExactlyAsync(pass, ct);
+            var ok = verLen[0] == 0x01
+                && Encoding.UTF8.GetString(user) == (ExpectedUsername ?? "proxy-user")
+                && Encoding.UTF8.GetString(pass) == (ExpectedPassword ?? "proxy-pass");
+            if (!ok)
+            {
+                Interlocked.Increment(ref InvalidAuth);
+                await s.WriteAsync(new byte[] { 0x01, 0x01 }, ct);
+                return;
+            }
+            Interlocked.Increment(ref ValidAuth);
+            await s.WriteAsync(new byte[] { 0x01, 0x00 }, ct);
         }
-        await s.WriteAsync(new byte[] { 0x05, 0x00 }, ct);
+        else
+        {
+            await s.WriteAsync(new byte[] { 0x05, 0x00 }, ct);
+        }
 
         var req = new byte[4];
         await s.ReadExactlyAsync(req, ct); // VER CMD RSV ATYP

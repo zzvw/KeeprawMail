@@ -3,7 +3,7 @@ using KeeprawMail.Core.Networking;
 namespace KeeprawMail.Core.Auth;
 
 /// <summary>
-/// 现有 Gmail 账号的重新授权（Refresh Token 失效后使用）。
+/// 现有 OAuth 账号的重新授权（Refresh Token 失效后使用）。
 ///
 ///  * 走与添加账号相同的浏览器 OAuth 流程（PKCE / state / 超时 / 取消），并以原邮箱作为 login_hint；
 ///  * 校验授权返回的邮箱与原账号一致，不一致则抛 <see cref="OAuthAccountMismatchException"/>，不写入任何 Token；
@@ -11,7 +11,7 @@ namespace KeeprawMail.Core.Auth;
 /// </summary>
 public static class AccountReauthorizer
 {
-    public static async Task<GmailLoginResult> ReauthorizeAsync(
+    public static async Task<OAuthLoginResult> ReauthorizeAsync(
         IInteractiveOAuthLogin login,
         TokenManager tokens,
         string accountId,
@@ -31,7 +31,7 @@ public static class AccountReauthorizer
         return result;
     }
 
-    /// <summary>邮箱地址比较：去空白、不区分大小写（Google 返回的是账号的规范地址）。</summary>
+    /// <summary>邮箱地址比较：去空白、不区分大小写（使用服务商返回的账号地址）。</summary>
     public static bool EmailsMatch(string expected, string actual) =>
         string.Equals(expected.Trim(), actual.Trim(), StringComparison.OrdinalIgnoreCase);
 }

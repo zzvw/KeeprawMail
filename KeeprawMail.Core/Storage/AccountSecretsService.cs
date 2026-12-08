@@ -17,6 +17,12 @@ public sealed class AccountSecretsService
         Tokens = new TokenManager(store, refresher, time);
     }
 
+    public AccountSecretsService(ICredentialStore store, Func<string?, ITokenRefresher> refresherSelector, TimeProvider? time = null)
+    {
+        Store = store;
+        Tokens = new TokenManager(store, refresherSelector, time);
+    }
+
     public ICredentialStore Store { get; }
 
     public TokenManager Tokens { get; }
@@ -37,6 +43,7 @@ public sealed class AccountSecretsService
     public async Task DeleteAllAsync(string accountId, CancellationToken ct = default)
     {
         await Store.DeleteAsync(CredentialKeys.Password(accountId), ct).ConfigureAwait(false);
+        await Store.DeleteAsync(CredentialKeys.AccountProxyAuth(accountId), ct).ConfigureAwait(false);
         await Tokens.DeleteAsync(accountId, ct).ConfigureAwait(false);
     }
 

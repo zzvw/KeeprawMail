@@ -43,9 +43,10 @@ namespace KeeprawMail.Views
                 if (OAuthLoginButton == null || PasswordBox == null || PasswordHintInfoBar == null) return;
 
                 // 切换 UI 状态
-                if (tag == "Gmail")
+                if (tag == "Gmail" || tag == "Outlook")
                 {
-                    // Gmail: 显示 OAuth 按钮，隐藏密码框
+                    // Gmail / Outlook: 显示 OAuth 按钮，隐藏密码框（微软已停用 Outlook.com 密码登录）
+                    OAuthLoginButton.Content = tag == "Outlook" ? "使用 Microsoft 登录" : "使用 Google 登录";
                     OAuthLoginButton.Visibility = Visibility.Visible;
                     PasswordBox.Visibility = Visibility.Collapsed;
                     PasswordHintInfoBar.IsOpen = false;
@@ -87,7 +88,7 @@ namespace KeeprawMail.Views
             
             if (email.EndsWith("@gmail.com"))
                 SelectProvider("Gmail");
-            else if (email.EndsWith("@outlook.com") || email.EndsWith("@hotmail.com"))
+            else if (email.EndsWith("@outlook.com") || email.EndsWith("@hotmail.com") || email.EndsWith("@live.com") || email.EndsWith("@msn.com"))
                 SelectProvider("Outlook");
             else if (email.EndsWith("@qq.com"))
                 SelectProvider("QQ");
@@ -123,7 +124,7 @@ namespace KeeprawMail.Views
         private void AccountProxyType_Changed(object sender, SelectionChangedEventArgs e)
         {
             // 确保控件已初始化
-            if (AccountProxyHostTextBox == null || AccountProxyPortNumberBox == null)
+            if (AccountProxyHostTextBox == null || AccountProxyPortNumberBox == null || AccountProxyUsernameTextBox == null || AccountProxyPasswordBox == null)
             {
                 return;
             }
@@ -136,6 +137,8 @@ namespace KeeprawMail.Views
                 var isCustomProxy = (tag == "HTTP" || tag == "SOCKS5");
                 AccountProxyHostTextBox.IsEnabled = isCustomProxy;
                 AccountProxyPortNumberBox.IsEnabled = isCustomProxy;
+                AccountProxyUsernameTextBox.IsEnabled = isCustomProxy;
+                AccountProxyPasswordBox.IsEnabled = isCustomProxy;
             }
         }
 
@@ -148,6 +151,13 @@ namespace KeeprawMail.Views
             if (string.IsNullOrWhiteSpace(EmailTextBox.Text))
             {
                 await ShowErrorDialog("请输入邮箱地址");
+                return;
+            }
+
+            var selectedProviderTag = (ProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Custom";
+            if (selectedProviderTag == "Gmail" || selectedProviderTag == "Outlook")
+            {
+                await ShowErrorDialog(selectedProviderTag == "Outlook" ? "Outlook / Microsoft 365 已停用密码登录，请点击“使用 Microsoft 登录”。" : "Gmail 请点击“使用 Google 登录”。");
                 return;
             }
 
@@ -174,8 +184,7 @@ namespace KeeprawMail.Views
                 }
 
                 // 创建账号对象
-                var selectedItem = ProviderComboBox.SelectedItem as ComboBoxItem;
-                var providerTag = selectedItem?.Tag as string ?? "Custom";
+                var providerTag = selectedProviderTag;
                 
                 var account = new AccountProfile
                 {
@@ -191,10 +200,19 @@ namespace KeeprawMail.Views
                 };
 
                 // 处理代理配置
-                ApplyProxySettings(account, BuildAccountProxySettings());
+                var accountProxy = BuildAccountProxySettings();
+                var proxyCredentials = BuildAccountProxyCredentials();
+                if (!ValidateProxyCredentials(accountProxy, proxyCredentials, out var proxyError))
+                {
+                    await ShowErrorDialog(proxyError);
+                    return;
+                }
+                ApplyProxySettings(account, accountProxy);
 
-                // 保存（密码进入安全存储）
+                // 保存（密码和代理密码进入安全存储）
                 await _dbContext.SaveAccountAsync(account);
+                if (accountProxy.Mode == KeeprawMail.Core.Networking.AccountProxyMode.Override)
+                    await KeeprawMail.Services.AppServices.ProxyCredentials.SaveAccountAsync(account.Id, proxyCredentials);
 
                 // 导航回上一页
                 if (Frame.CanGoBack)
@@ -229,30 +247,39 @@ namespace KeeprawMail.Views
             OAuthLoginButton.IsEnabled = false;
             try
             {
-                // 1. 账号代理设置（GLOBAL 为真正的继承，不再拷贝快照）
+                var selectedProvider = (ProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Custom";
+                var isMicrosoft = selectedProvider == "Outlook";
+
+                // 1. 账号代理设置（GLOBAL 为真正的继承，不再拷贝快照）；自定义代理认证先只在内存中使用
                 var accountProxy = BuildAccountProxySettings();
-                var global = await KeeprawMail.Services.AppServices.GetGlobalProxyAsync();
-                var effectiveProxy = ProxyResolver.Resolve(global, accountProxy);
+                var proxyCredentials = BuildAccountProxyCredentials();
+                if (!ValidateProxyCredentials(accountProxy, proxyCredentials, out var proxyError))
+                {
+                    await ShowErrorDialog(proxyError);
+                    return;
+                }
+                var effectiveProxy = await KeeprawMail.Services.AppServices.ResolveProxyForNewAccountAsync(accountProxy, proxyCredentials);
 
                 // 2. 浏览器授权 + Token 交换
                 var oauthService = new KeeprawMail.Services.OAuthService();
-                var login = await oauthService.LoginGmailAsync(
-                    effectiveProxy,
-                    loginHint: string.IsNullOrWhiteSpace(EmailTextBox.Text) ? null : EmailTextBox.Text.Trim(),
-                    cancellationToken: _loginCts.Token);
+                var loginHint = string.IsNullOrWhiteSpace(EmailTextBox.Text) ? null : EmailTextBox.Text.Trim();
+                var login = isMicrosoft
+                    ? await oauthService.LoginMicrosoftAsync(effectiveProxy, loginHint, _loginCts.Token)
+                    : await oauthService.LoginGmailAsync(effectiveProxy, loginHint, cancellationToken: _loginCts.Token);
 
                 // 3. 检查是否已存在
                 var existingAccounts = await _dbContext.GetAccountsAsync();
                 var existing = existingAccounts.FirstOrDefault(a => a.Email.Equals(login.Email, StringComparison.OrdinalIgnoreCase));
                 if (existing != null)
                 {
-                    if (existing.Provider != EmailProvider.Gmail)
+                    var expectedProvider = isMicrosoft ? EmailProvider.Outlook : EmailProvider.Gmail;
+                    if (existing.Provider != expectedProvider)
                     {
                         await ShowErrorDialog("该邮箱账号已存在");
                         return;
                     }
 
-                    // 已存在的 Gmail 账号：这是一次重新授权。授权返回的邮箱与该账号一致（上面按邮箱匹配），
+                    // 已存在的 OAuth 账号：这是一次重新授权。授权返回的邮箱与该账号一致（上面按邮箱匹配），
                     // 新 Token 写入原 AccountId；账号 ID、代理设置、本地邮件与草稿保持不变。
                     await KeeprawMail.Services.AppServices.Tokens.SaveAsync(existing.Id, login.Tokens);
                     if (!existing.IsOAuth)
@@ -260,7 +287,7 @@ namespace KeeprawMail.Views
                         existing.AuthType = KeeprawMail.Core.Storage.AccountAuthTypes.OAuth2;
                         await _dbContext.SaveAccountAsync(existing);
                     }
-                    await ShowInfoDialog("已重新授权", "该 Gmail 账号已存在，已用本次授权更新它的登录凭据（账号、代理设置和本地邮件均保留）。");
+                    await ShowInfoDialog("已重新授权", $"该 {(isMicrosoft ? "Outlook" : "Gmail")} 账号已存在，已用本次授权更新它的登录凭据（账号、代理设置和本地邮件均保留）。");
                     if (Frame.CanGoBack)
                     {
                         Frame.GoBack();
@@ -273,10 +300,10 @@ namespace KeeprawMail.Views
                 {
                     Id = Guid.NewGuid().ToString(),
                     Email = login.Email,
-                    Provider = EmailProvider.Gmail,
-                    ImapServer = "imap.gmail.com",
+                    Provider = isMicrosoft ? EmailProvider.Outlook : EmailProvider.Gmail,
+                    ImapServer = isMicrosoft ? "outlook.office365.com" : "imap.gmail.com",
                     ImapPort = 993,
-                    SmtpServer = "smtp.gmail.com",
+                    SmtpServer = isMicrosoft ? "smtp.office365.com" : "smtp.gmail.com",
                     SmtpPort = 587,
                     AuthType = KeeprawMail.Core.Storage.AccountAuthTypes.OAuth2,
                     OAuthToken = login.Tokens.AccessToken,
@@ -286,6 +313,8 @@ namespace KeeprawMail.Views
                 ApplyProxySettings(account, accountProxy);
 
                 await _dbContext.SaveAccountAsync(account);
+                if (accountProxy.Mode == KeeprawMail.Core.Networking.AccountProxyMode.Override)
+                    await KeeprawMail.Services.AppServices.ProxyCredentials.SaveAccountAsync(account.Id, proxyCredentials);
 
                 if (Frame.CanGoBack)
                 {
@@ -376,6 +405,24 @@ namespace KeeprawMail.Views
             var settings = AccountProxySettings.FromStored(tag, AccountProxyHostTextBox.Text, (int)AccountProxyPortNumberBox.Value);
             settings.Override?.Validate();
             return settings;
+        }
+
+        private ProxyCredentials? BuildAccountProxyCredentials()
+        {
+            if (AccountProxyUsernameTextBox == null || AccountProxyPasswordBox == null)
+                return null;
+            return new ProxyCredentials(AccountProxyUsernameTextBox.Text.Trim(), AccountProxyPasswordBox.Password);
+        }
+
+        private static bool ValidateProxyCredentials(AccountProxySettings settings, ProxyCredentials? credentials, out string error)
+        {
+            error = string.Empty;
+            if (settings.Mode == AccountProxyMode.Override && credentials is { Password.Length: > 0 } && credentials.Username.Length == 0)
+            {
+                error = "填写代理密码时必须同时填写代理用户名";
+                return false;
+            }
+            return true;
         }
 
         private static void ApplyProxySettings(AccountProfile account, AccountProxySettings settings)
