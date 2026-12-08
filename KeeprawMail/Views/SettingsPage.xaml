@@ -18,6 +18,9 @@
                               Header="Dark Mode" 
                               Toggled="DarkModeToggle_Toggled"/>
                 <ToggleSwitch Header="Notifications" IsOn="True"/>
+                <ToggleSwitch x:Name="ConversationGroupingToggle"
+                              Header="按会话合并邮件列表"
+                              Toggled="ConversationGroupingToggle_Toggled"/>
             </StackPanel>
 
             <TextBlock Text="备份与数据" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,0"/>

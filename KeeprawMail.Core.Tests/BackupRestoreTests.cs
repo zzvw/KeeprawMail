@@ -44,6 +44,11 @@ public sealed class BackupRestoreTests
                 PreviewState = PreviewState.Ready,
                 IsRead = i == 0,
                 IsStarred = i == 1,
+                HasAttachment = i == 0,
+                MessageId = $"m{uid}@example.test",
+                InReplyTo = i == 1 ? "m11@example.test" : "",
+                References = i == 1 ? "root@example.test m11@example.test" : "",
+                LocalParseVersion = i == 0 ? 1 : 0,
             });
         }
         await source.Emails.SaveAsync(rows);
@@ -70,6 +75,11 @@ public sealed class BackupRestoreTests
         Assert.Equal(rows.Select(r => r.Subject), restored.Select(r => r.Subject));
         Assert.Equal(rows.Select(r => r.IsRead), restored.Select(r => r.IsRead));
         Assert.Equal(rows.Select(r => r.IsStarred), restored.Select(r => r.IsStarred));
+        Assert.Equal(rows.Select(r => r.HasAttachment), restored.Select(r => r.HasAttachment));
+        Assert.Equal(rows.Select(r => r.MessageId), restored.Select(r => r.MessageId));
+        Assert.Equal(rows.Select(r => r.InReplyTo), restored.Select(r => r.InReplyTo));
+        Assert.Equal(rows.Select(r => r.References), restored.Select(r => r.References));
+        Assert.Equal(rows.Select(r => r.LocalParseVersion), restored.Select(r => r.LocalParseVersion));
         for (var i = 0; i < 2; i++)
         {
             Assert.True(File.Exists(restored[i].BodyLocalPath));

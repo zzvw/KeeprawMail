@@ -166,6 +166,10 @@ public sealed class FullDownloadService
             {
                 ct.ThrowIfCancellationRequested();
                 await WaitWhilePaused(runner, ct).ConfigureAwait(false);
+                var complete = IsComplete(row);
+                // v11 前的完整邮件已经有 .eml，但还没有附件 / 回信头元数据；这里只回本机文件补解析，不重新下载，也不受下载日期 / 大小策略影响。
+                if (complete && row.LocalParseVersion < 1 && RawMessageRequest.From(row) is { } parseRequest)
+                    await _downloader.EnsureAsync(parseRequest, ct).ConfigureAwait(false);
                 if (!policy.Includes(row, now))
                 {
                     if (row.BodyState != MailDownloadState.Complete)
@@ -176,7 +180,7 @@ public sealed class FullDownloadService
                     }
                     continue;
                 }
-                if (IsComplete(row)) continue;
+                if (complete) continue;
                 if (RawMessageRequest.From(row) is not { } request) continue;
 
                 if (session != null && !session.IsConnected)

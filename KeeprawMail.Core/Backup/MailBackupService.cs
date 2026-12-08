@@ -515,8 +515,20 @@ public sealed partial class MailBackupService
         var list = new List<StoredEmail>();
         using var c = OpenReadOnly(dbPath);
         await c.OpenAsync(ct).ConfigureAwait(false);
+        var emailColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var schema = c.CreateCommand())
+        {
+            schema.CommandText = "PRAGMA table_info(Emails)";
+            using var sr = await schema.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await sr.ReadAsync(ct).ConfigureAwait(false)) emailColumns.Add(sr.GetString(1));
+        }
+        var attachmentSelect = emailColumns.Contains("HasAttachment") ? "IFNULL(HasAttachment,0)" : "0";
+        var messageIdSelect = emailColumns.Contains("MessageId") ? "IFNULL(MessageId,'')" : "''";
+        var inReplyToSelect = emailColumns.Contains("InReplyTo") ? "IFNULL(InReplyTo,'')" : "''";
+        var referencesSelect = emailColumns.Contains("ReferencesText") ? "IFNULL(ReferencesText,'')" : "''";
+        var parseVersionSelect = emailColumns.Contains("LocalParseVersion") ? "IFNULL(LocalParseVersion,0)" : "0";
         using var cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT Id, Subject, SenderName, SenderAddress, Date, Snippet, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IFNULL(IsLocal,0) FROM Emails";
+        cmd.CommandText = $@"SELECT Id, Subject, SenderName, SenderAddress, Date, Snippet, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, PreviewAttempts, PreviewNextRetryAt, PreviewAlgo, PreviewDiag, BodySize, BodyState, BodyError, Recipients, Cc, IFNULL(IsLocal,0), {attachmentSelect}, {messageIdSelect}, {inReplyToSelect}, {referencesSelect}, {parseVersionSelect} FROM Emails";
         using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -544,6 +556,11 @@ public sealed partial class MailBackupService
                 Recipients = r.IsDBNull(19) ? "" : r.GetString(19),
                 Cc = r.IsDBNull(20) ? "" : r.GetString(20),
                 IsLocal = !r.IsDBNull(21) && r.GetInt64(21) == 1,
+                HasAttachment = !r.IsDBNull(22) && r.GetInt64(22) == 1,
+                MessageId = r.IsDBNull(23) ? "" : r.GetString(23),
+                InReplyTo = r.IsDBNull(24) ? "" : r.GetString(24),
+                References = r.IsDBNull(25) ? "" : r.GetString(25),
+                LocalParseVersion = r.IsDBNull(26) ? 0 : (int)r.GetInt64(26),
             });
         }
         return list;

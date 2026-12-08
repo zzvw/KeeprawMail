@@ -43,8 +43,9 @@ public sealed partial class EmailStore
             where = where.Length == 0 ? scopeCondition : scopeCondition + " AND (" + where + ")";
         }
         const string from = "Emails e JOIN EmailSearchDocuments d ON d.EmailId = e.Id";
+        const string columns = "e.Id, e.Subject, e.SenderName, e.SenderAddress, e.Date, e.Snippet, e.BodyLocalPath, e.IsRead, e.Mailbox, e.AccountId, e.IsStarred, e.ImapUid, e.PreviewState, e.BodySize, e.BodyState, e.BodyError, e.Recipients, e.Cc, e.IsLocal, e.HasAttachment, e.MessageId, e.InReplyTo, e.ReferencesText, e.LocalParseVersion";
         count.CommandText = $"SELECT COUNT(*) FROM {from} WHERE {where}";
-        select.CommandText = $"SELECT {Columns} FROM {from} WHERE {where} ORDER BY {ListOrderSql} LIMIT $Limit OFFSET $Offset";
+        select.CommandText = $"SELECT {columns} FROM {from} WHERE {where} ORDER BY {ListOrderSql} LIMIT $Limit OFFSET $Offset";
         select.Parameters.AddWithValue("$Limit", limit);
         select.Parameters.AddWithValue("$Offset", offset);
 

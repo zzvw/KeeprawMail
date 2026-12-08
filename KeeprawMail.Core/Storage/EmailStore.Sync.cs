@@ -59,17 +59,21 @@ public sealed partial class EmailStore
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
-                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, Recipients, Cc)
-                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0, $Size, 0, $Recipients, $Cc)
+                    INSERT INTO Emails (Id, Subject, SenderName, SenderAddress, Date, Snippet, BodyLocalPath, IsRead, Mailbox, AccountId, IsStarred, ImapUid, PreviewState, BodySize, BodyState, Recipients, Cc, MessageId, InReplyTo)
+                    VALUES ($Id, $Subject, $SenderName, $SenderAddress, $Date, '', '', $IsRead, $Mailbox, $AccountId, $IsStarred, $Uid, 0, $Size, 0, $Recipients, $Cc, $MessageId, $InReplyTo)
                     ON CONFLICT(Id) DO UPDATE SET
                         Subject = excluded.Subject, SenderName = excluded.SenderName, SenderAddress = excluded.SenderAddress,
                         Date = excluded.Date, IsRead = excluded.IsRead, IsStarred = excluded.IsStarred, ImapUid = excluded.ImapUid,
                         Recipients = excluded.Recipients, Cc = excluded.Cc,
+                        MessageId = CASE WHEN excluded.MessageId <> '' THEN excluded.MessageId ELSE IFNULL(MessageId, '') END,
+                        InReplyTo = CASE WHEN excluded.InReplyTo <> '' THEN excluded.InReplyTo ELSE IFNULL(InReplyTo, '') END,
                         BodySize = CASE WHEN BodyState = 1 THEN BodySize ELSE excluded.BodySize END
                     WHERE Subject IS NOT excluded.Subject OR SenderName IS NOT excluded.SenderName
                        OR SenderAddress IS NOT excluded.SenderAddress OR Date IS NOT excluded.Date
                        OR IsRead IS NOT excluded.IsRead OR IsStarred IS NOT excluded.IsStarred OR ImapUid IS NOT excluded.ImapUid
                        OR IFNULL(Recipients, '') IS NOT excluded.Recipients OR IFNULL(Cc, '') IS NOT excluded.Cc
+                       OR (excluded.MessageId <> '' AND IFNULL(MessageId, '') IS NOT excluded.MessageId)
+                       OR (excluded.InReplyTo <> '' AND IFNULL(InReplyTo, '') IS NOT excluded.InReplyTo)
                        OR (BodyState <> 1 AND BodySize IS NOT excluded.BodySize)";
                 var pId = cmd.Parameters.Add("$Id", SqliteType.Text);
                 var pSubject = cmd.Parameters.Add("$Subject", SqliteType.Text);
@@ -82,6 +86,8 @@ public sealed partial class EmailStore
                 var pSize = cmd.Parameters.Add("$Size", SqliteType.Integer);
                 var pRecipients = cmd.Parameters.Add("$Recipients", SqliteType.Text);
                 var pCc = cmd.Parameters.Add("$Cc", SqliteType.Text);
+                var pMessageId = cmd.Parameters.Add("$MessageId", SqliteType.Text);
+                var pInReplyTo = cmd.Parameters.Add("$InReplyTo", SqliteType.Text);
                 cmd.Parameters.AddWithValue("$Mailbox", mailboxName);
                 cmd.Parameters.AddWithValue("$AccountId", accountId);
                 foreach (var m in messages)
@@ -97,6 +103,8 @@ public sealed partial class EmailStore
                     pSize.Value = m.Size;
                     pRecipients.Value = m.Recipients ?? "";
                     pCc.Value = m.Cc ?? "";
+                    pMessageId.Value = m.MessageId ?? "";
+                    pInReplyTo.Value = m.InReplyTo ?? "";
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -379,7 +387,7 @@ public sealed partial class EmailStore
     /// 完整 .eml 下载完成后只更新本地正文索引字段（路径、大小、状态、摘要），
     /// 不触碰同步期间写入的已读、星标、主题等元数据。返回是否找到该邮件（同步期间可能已被删除）。
     /// </summary>
-    public async Task<bool> UpdateRawMessageAsync(string emailId, string path, long size, string snippet, CancellationToken ct = default)
+    public async Task<bool> UpdateRawMessageAsync(string emailId, string path, long size, string snippet, bool hasAttachment = false, string? messageId = null, string? inReplyTo = null, string? references = null, CancellationToken ct = default)
     {
         using var c = new SqliteConnection(Cs);
         await c.OpenAsync(ct).ConfigureAwait(false);
@@ -390,6 +398,11 @@ public sealed partial class EmailStore
             PreviewState = CASE WHEN $S <> '' OR IFNULL(Snippet, '') <> '' THEN 1 ELSE 2 END,
             PreviewDiag = CASE WHEN $S <> '' OR IFNULL(Snippet, '') <> '' THEN NULL ELSE 'r=body_empty' END,
             PreviewAlgo = $Algo,
+            HasAttachment = $HasAttachment,
+            MessageId = CASE WHEN $MessageId IS NOT NULL THEN $MessageId ELSE IFNULL(MessageId, '') END,
+            InReplyTo = CASE WHEN $InReplyTo IS NOT NULL THEN $InReplyTo ELSE IFNULL(InReplyTo, '') END,
+            ReferencesText = CASE WHEN $ReferenceIds IS NOT NULL THEN $ReferenceIds ELSE IFNULL(ReferencesText, '') END,
+            LocalParseVersion = CASE WHEN $MessageId IS NOT NULL THEN 1 ELSE LocalParseVersion END,
             PreviewAttempts = 0, PreviewNextRetryAt = NULL
             WHERE Id = $Id";
         cmd.Parameters.AddWithValue("$Id", emailId);
@@ -397,6 +410,10 @@ public sealed partial class EmailStore
         cmd.Parameters.AddWithValue("$Size", size);
         cmd.Parameters.AddWithValue("$S", snippet ?? "");
         cmd.Parameters.AddWithValue("$Algo", PreviewAlgorithm.Current);
+        cmd.Parameters.AddWithValue("$HasAttachment", hasAttachment ? 1 : 0);
+        cmd.Parameters.AddWithValue("$MessageId", messageId == null ? DBNull.Value : messageId);
+        cmd.Parameters.AddWithValue("$InReplyTo", inReplyTo == null ? DBNull.Value : inReplyTo);
+        cmd.Parameters.AddWithValue("$ReferenceIds", references == null ? DBNull.Value : references);
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
     }
 

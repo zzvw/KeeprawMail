@@ -503,7 +503,7 @@ public class LocalMailSearchTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Reinitialize_ExistingDatabase_NoDataLoss_SchemaStillV5_SearchWorks()
+    public async Task Reinitialize_ExistingDatabase_NoDataLoss_CurrentSchema_SearchWorks()
     {
         _server.Mailbox("INBOX").Add("Keep me", m => { m.Date = T0; m.Seen = true; m.Flagged = true; });
         await SyncAsync("gmail", "INBOX");
@@ -523,7 +523,7 @@ public class LocalMailSearchTests : IAsyncLifetime
         }
 
         Assert.Equal(MailStoreSchema.SchemaVersion, await _db.ScalarAsync("PRAGMA user_version"));
-        Assert.Equal(10, MailStoreSchema.SchemaVersion); // v7 完整正文搜索索引；v8 本地导入邮件标记；v9 文件夹目录
+        Assert.Equal(11, MailStoreSchema.SchemaVersion); // v7 完整正文搜索索引；v8 本地导入邮件标记；v9 文件夹目录；v10 发件箱 / 草稿；v11 附件与会话元数据
         var after = (await _db.Emails.GetForAccountAsync("gmail")).Single();
         Assert.Equal(before, after);
         Assert.True(after.IsRead);

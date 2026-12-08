@@ -19,6 +19,8 @@ namespace KeeprawMail.ViewModels
     {
         private readonly DatabaseContext _databaseContext;
         private readonly Services.ImapService _imapService;
+        private bool _conversationGroupingEnabled = true;
+        private readonly System.Collections.Generic.List<EmailMessage> _listItems = new();
 
         public MainViewModel(DatabaseContext databaseContext)
         {
@@ -121,6 +123,7 @@ namespace KeeprawMail.ViewModels
         {
             try
             {
+                _conversationGroupingEnabled = await App.SettingsService.GetConversationGroupingEnabledAsync();
                 var localAccounts = await _databaseContext.GetAccountsAsync();
                 Accounts.Clear();
                 foreach (var account in localAccounts)
@@ -273,8 +276,8 @@ namespace KeeprawMail.ViewModels
                 }
 
                 if (updateStatus)
-                    StatusMessage = Data.DatabaseContext.CredentialMigrationNotice ?? $"已加载 {Emails.Count} 封邮件到列表";
-                System.Diagnostics.Debug.WriteLine($"LoadInboxAsync: 加载了 {Emails.Count} 封邮件");
+                    StatusMessage = Data.DatabaseContext.CredentialMigrationNotice ?? $"已加载 {_listItems.Count} 封邮件到列表";
+                System.Diagnostics.Debug.WriteLine($"LoadInboxAsync: 加载了 {_listItems.Count} 封邮件");
             }
             catch (System.Exception ex)
             {
@@ -287,15 +290,69 @@ namespace KeeprawMail.ViewModels
             }
         }
 
-        /// <summary>用新结果替换列表（UI 线程）。</summary>
+        /// <summary>用新结果替换底层列表（UI 线程）。Emails 是显示集合；会话折叠的成员只放在代表行的 ConversationChildren 中。</summary>
         private void ReplaceEmails(System.Collections.Generic.IReadOnlyList<EmailMessage> items, bool labelLocation)
         {
-            Emails.Clear();
+            _listItems.Clear();
             foreach (var email in items)
             {
                 email.LocationLabel = labelLocation ? LocationLabelFor(email) : string.Empty;
-                Emails.Add(email);
+                _listItems.Add(email);
             }
+            ApplyConversationGrouping();
+        }
+
+        /// <summary>设置页关闭或开启会话归并后，立即按同一批本地邮件重新计算显示状态。</summary>
+        public void SetConversationGroupingEnabled(bool enabled)
+        {
+            _conversationGroupingEnabled = enabled;
+            ApplyConversationGrouping();
+        }
+
+        /// <summary>
+        /// 用 Core.Conversations.ConversationThreader 的结果折叠列表视觉行。
+        /// 被折叠的邮件仍保留在分页集合中，这样删除 / 撤销和搜索计数不需要另一套索引；代表行展开后能看到每一封成员邮件。
+        /// </summary>
+        private void ApplyConversationGrouping()
+        {
+            var items = _listItems.ToList();
+            var expandedIds = items.Where(x => x.ConversationExpanded).Select(x => x.Id).ToHashSet(System.StringComparer.Ordinal);
+            foreach (var email in items)
+            {
+                email.ConversationCount = 1;
+                email.ConversationChildren = new System.Collections.Generic.List<EmailMessage>();
+            }
+
+            System.Collections.Generic.List<EmailMessage> display;
+            if (!_conversationGroupingEnabled || items.Count == 0)
+            {
+                display = items;
+            }
+            else
+            {
+                var groups = Core.Conversations.ConversationThreader.Group(
+                    items,
+                    x => x.MessageId,
+                    x => x.InReplyTo,
+                    x => x.References,
+                    x => x.Date);
+                display = new System.Collections.Generic.List<EmailMessage>(groups.Count);
+                foreach (var group in groups)
+                {
+                    var representative = group.Representative;
+                    representative.ConversationCount = group.Count;
+                    representative.ConversationChildren = group.Messages
+                        .Where(x => !ReferenceEquals(x, representative))
+                        .OrderByDescending(x => x.Date)
+                        .ToList();
+                    representative.ConversationExpanded = expandedIds.Contains(representative.Id);
+                    display.Add(representative);
+                }
+            }
+
+            if (display.SequenceEqual(Emails)) return;
+            Emails.Clear();
+            foreach (var email in display) Emails.Add(email);
         }
 
         /// <summary>“账号邮箱 · 文件夹”；账号已不存在时显示账号 ID。</summary>
@@ -646,23 +703,24 @@ namespace KeeprawMail.ViewModels
         /// <summary>首页滚动到底部时加载下一页；不按账号保留名额，按时间全局排序。</summary>
         public async Task LoadNextInboxPageAsync()
         {
-            if (_listMode != ListMode.Inbox || _inboxLoadingMore || Emails.Count >= _inboxTotal) return;
+            if (_listMode != ListMode.Inbox || _inboxLoadingMore || _listItems.Count >= _inboxTotal) return;
             _inboxLoadingMore = true;
             try
             {
-                var offset = Emails.Count;
+                var offset = _listItems.Count;
                 var result = await _listLoads.RunAsync(ct => Task.Run(() => _databaseContext.GetEmailPageAsync(Core.Storage.EmailStore.DefaultPageSize, offset, ct, _currentScope), ct));
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || _listMode != ListMode.Inbox)
                     return;
                 var (items, total) = result.Value;
                 _inboxTotal = total;
-                var existing = new System.Collections.Generic.HashSet<string>(Emails.Select(e => e.Id));
+                var existing = new System.Collections.Generic.HashSet<string>(_listItems.Select(e => e.Id));
                 foreach (var email in items)
                 {
                     if (!existing.Add(email.Id)) continue;
                     email.LocationLabel = string.Empty;
-                    Emails.Add(email);
+                    _listItems.Add(email);
                 }
+                ApplyConversationGrouping();
             }
             catch (System.Exception ex)
             {
@@ -713,7 +771,7 @@ namespace KeeprawMail.ViewModels
             : $"没有找到匹配的邮件。\n搜索范围：{(SearchOnlyCurrentFolder ? "当前文件夹中" : "全部已同步文件夹中")}已同步到本机的主题、发件人、收件人、抄送、完整正文和附件文件名。";
 
         public Microsoft.UI.Xaml.Visibility LoadMoreVisibility =>
-            _listMode == ListMode.Search && !_searchRunning && Emails.Count < _searchTotal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+            _listMode == ListMode.Search && !_searchRunning && _listItems.Count < _searchTotal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
         public Microsoft.UI.Xaml.Visibility SearchProgressVisibility =>
             _searchRunning ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -769,7 +827,7 @@ namespace KeeprawMail.ViewModels
 
         /// <summary>同步 / 账号变化后重新执行当前搜索时保留已加载的数量（不超过单次上限）。</summary>
         private int KeepLoadedSearchCount() =>
-            System.Math.Clamp(System.Math.Max(SearchPageSize, Emails.Count), 1, Core.Storage.EmailStore.MaxSearchPageSize);
+            System.Math.Clamp(System.Math.Max(SearchPageSize, _listItems.Count), 1, Core.Storage.EmailStore.MaxSearchPageSize);
 
         private Core.Storage.MailListScope? SearchScope => SearchOnlyCurrentFolder ? _currentScope : null;
 
@@ -791,7 +849,7 @@ namespace KeeprawMail.ViewModels
                 ReplaceEmails(items, labelLocation: true);
                 _searchTotal = total;
                 _searchRunning = false;
-                _searchMessage = DescribeSearch(query, Emails.Count, total, indexing);
+                _searchMessage = DescribeSearch(query, _listItems.Count, total, indexing);
                 if (updateStatus) StatusMessage = total == 0 ? $"没有找到与“{query.RawText}”匹配的邮件" : $"本地搜索完成：共 {total} 封";
             }
             catch (System.Exception ex)
@@ -812,7 +870,7 @@ namespace KeeprawMail.ViewModels
         {
             if (_listMode != ListMode.Search || _activeSearch == null || _searchRunning) return;
             var query = _activeSearch;
-            var offset = Emails.Count;
+            var offset = _listItems.Count;
             long requestVersion = 0;
             _searchRunning = true;
             RaiseSearchUiChanged();
@@ -824,17 +882,18 @@ namespace KeeprawMail.ViewModels
                 if (!result.IsCurrent || !_listLoads.IsCurrentVersion(result.Version) || !ReferenceEquals(_activeSearch, query) || _listMode != ListMode.Search)
                     return;
                 var (items, total, indexing) = result.Value;
-                var existing = new System.Collections.Generic.HashSet<string>(Emails.Select(e => e.Id));
+                var existing = new System.Collections.Generic.HashSet<string>(_listItems.Select(e => e.Id));
                 foreach (var email in items)
                 {
                     if (!existing.Add(email.Id)) continue;
                     email.LocationLabel = LocationLabelFor(email);
-                    Emails.Add(email);
+                    _listItems.Add(email);
                 }
+                ApplyConversationGrouping();
                 _searchTotal = total;
                 _searchRunning = false;
-                _searchMessage = DescribeSearch(query, Emails.Count, total, indexing);
-                StatusMessage = $"已显示 {Emails.Count} / {total} 封";
+                _searchMessage = DescribeSearch(query, _listItems.Count, total, indexing);
+                StatusMessage = $"已显示 {_listItems.Count} / {total} 封";
             }
             catch (System.Exception ex)
             {
@@ -876,6 +935,7 @@ namespace KeeprawMail.ViewModels
             _searchTotal = 0;
             _searchRunning = false;
             _searchMessage = message;
+            _listItems.Clear();
             Emails.Clear();
             StatusMessage = message;
             RaiseSearchUiChanged();
@@ -1002,6 +1062,8 @@ namespace KeeprawMail.ViewModels
 
             if (removesFromList)
             {
+                var succeeded = result.SucceededIds.ToHashSet(System.StringComparer.Ordinal);
+                _listItems.RemoveAll(x => succeeded.Contains(x.Id));
                 RestoreRemovedEmails(executable, failedIds);
             }
             else if (applySuccess != null)
@@ -1043,6 +1105,7 @@ namespace KeeprawMail.ViewModels
                 if (!Emails.Contains(item.Email))
                     Emails.Insert(System.Math.Clamp(item.Index, 0, Emails.Count), item.Email);
             }
+            ApplyConversationGrouping();
         }
 
         /// <summary>打开邮件时标记已读：先改服务器，成功后核心服务同事务改本地；失败时邮件保持未读并显示原因。</summary>

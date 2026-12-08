@@ -108,8 +108,10 @@ public class FullDownloadTests : IAsyncLifetime
                 var target = Path.Combine(_db.Root, "saved-attachment.bin");
                 await LocalMailReader.SaveAttachmentAsync(row.BodyLocalPath, attachment.Index, target);
                 Assert.Equal(Enumerable.Repeat((byte)9, 2048).ToArray(), await File.ReadAllBytesAsync(target)); // 附件内容从本地 .eml 解码，不再访问服务器
+                Assert.True(row.HasAttachment);
                 var page = ReaderDocument.Build(row.Subject, row.SenderName, row.SenderAddress, "", local.Body, local.IsHtml, local.Attachments);
-                Assert.Contains($"keepraw-attachment:{attachment.Index}", page);
+                Assert.Contains($"keepraw-attachment-open:{attachment.Index}", page);
+                Assert.Contains($"keepraw-attachment-save:{attachment.Index}", page);
             }
         }
 
@@ -325,7 +327,8 @@ public class FullDownloadTests : IAsyncLifetime
 
     private async Task<T> WaitAsync<T>(Task<T> task)
     {
-        var done = await Task.WhenAny(task, Task.Delay(5000));
+        // Windows CI 并行跑完整套件时线程池和计时器可能明显变慢；这里等的是后台任务结果，不是 UI 响应，给足调度余量。
+        var done = await Task.WhenAny(task, Task.Delay(15000));
         if (!ReferenceEquals(task, done))
         {
             var rows = await _db.MailboxAsync("acc", "INBOX");

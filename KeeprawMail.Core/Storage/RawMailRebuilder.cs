@@ -48,6 +48,11 @@ public sealed class RawMailRebuilder
                 BodyState = MailDownloadState.Complete,
                 PreviewState = string.IsNullOrEmpty(content.Snippet) ? PreviewState.NoText : PreviewState.Ready,
                 IsLocal = file.Uid >= LocalMailTransferService.FirstLocalUid,
+                HasAttachment = content.Attachments.Count > 0,
+                MessageId = content.MessageId,
+                InReplyTo = content.InReplyTo,
+                References = content.References,
+                LocalParseVersion = 1,
             });
         }
 

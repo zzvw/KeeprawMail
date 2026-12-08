@@ -9,9 +9,10 @@ public sealed record BodyLoadResult(bool Success, string Content, string? Error)
 {
     public bool IsHtml { get; init; }
     public IReadOnlyList<LocalMailAttachment> Attachments { get; init; } = Array.Empty<LocalMailAttachment>();
+    public IReadOnlyList<LocalMailInlineImage> InlineImages { get; init; } = Array.Empty<LocalMailInlineImage>();
 
-    public static BodyLoadResult Ok(string content, bool isHtml, IReadOnlyList<LocalMailAttachment> attachments) =>
-        new(true, content, null) { IsHtml = isHtml, Attachments = attachments };
+    public static BodyLoadResult Ok(string content, bool isHtml, IReadOnlyList<LocalMailAttachment> attachments, IReadOnlyList<LocalMailInlineImage>? inlineImages = null) =>
+        new(true, content, null) { IsHtml = isHtml, Attachments = attachments, InlineImages = inlineImages ?? Array.Empty<LocalMailInlineImage>() };
     public static BodyLoadResult Fail(string error) => new(false, string.Empty, error);
 }
 
@@ -26,34 +27,67 @@ public sealed record BodyLoadResult(bool Success, string Content, string? Error)
 public static partial class ReaderDocument
 {
     /// <summary>
-    /// 内容安全策略：禁止脚本、对象、框架、表单提交与基址改写；允许内联样式和图片（远程图片拦截留给 PR4）。
+    /// 内容安全策略：禁止脚本、对象、框架、表单提交与基址改写；默认只允许 data: 图片，远程图片地址在生成 HTML 前移除。
     /// </summary>
     public const string ContentSecurityPolicy =
         "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; " +
-        "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: cid: https: http:; font-src data:; media-src 'none'";
+        "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src 'none'";
+
+    /// <summary>用户明确点击“显示图片”后才使用的策略：只有这一次生成的页面允许远程图片。</summary>
+    private const string ContentSecurityPolicyWithRemoteImages =
+        "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; " +
+        "form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data:; media-src 'none'";
 
     public static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
 
-    /// <summary>粗略判断正文是 HTML 还是纯文本（同步时只保存了正文字符串，没有保存类型）。</summary>
+    /// <summary>粗略判断正文是 HTML 还是纯文本。</summary>
     public static bool LooksLikeHtml(string? body) =>
         !string.IsNullOrEmpty(body) && HtmlTagRegex().IsMatch(body);
 
-    /// <summary>把邮件 HTML 处理成可以嵌入阅读页面的片段。</summary>
-    public static string PrepareHtmlBody(string html)
+    /// <summary>把邮件 HTML 处理成可以嵌入阅读页面的片段；默认移除可加载的远程图片地址，并把 cid: 图片换成本地 .eml 中解码出的 data: 内容。</summary>
+    public static string PrepareHtmlBody(string html, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false)
     {
         var s = ScriptRegex().Replace(html, string.Empty);
+        s = SvgRegex().Replace(s, string.Empty);
         s = DangerousTagRegex().Replace(s, string.Empty);
         s = MetaRegex().Replace(s, string.Empty);
         s = DocumentTagRegex().Replace(s, string.Empty);
+        s = ReplaceInlineImages(s, inlineImages);
+        if (!allowRemoteImages)
+        {
+            s = RemoteSourceRegex().Replace(s, string.Empty);
+            s = SourceSetRegex().Replace(s, string.Empty);
+            s = CssUrlRegex().Replace(s, "url()");
+        }
         return s;
     }
 
-    /// <summary>生成完整阅读页面。</summary>
-    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null)
+    /// <summary>正文里是否有会被默认阻止的远程图片地址（用于决定是否显示“显示图片”按钮）。</summary>
+    public static bool HasRemoteImageReferences(string html) => RemoteImageProbeRegex().IsMatch(html);
+
+    private static string ReplaceInlineImages(string html, IReadOnlyList<LocalMailInlineImage>? inlineImages)
     {
-        var content = (isHtml ?? LooksLikeHtml(body))
-            ? PrepareHtmlBody(body)
+        if (inlineImages == null || inlineImages.Count == 0) return html;
+        return CidSourceRegex().Replace(html, m =>
+        {
+            var cid = LocalMailReader.NormalizeContentId(Uri.UnescapeDataString(m.Groups["cid"].Value));
+            var image = inlineImages.FirstOrDefault(x => x.ContentId.Equals(cid, StringComparison.OrdinalIgnoreCase));
+            if (image == null) return m.Value;
+            return m.Groups["lead"].Value + m.Groups["q"].Value + "data:" + image.ContentType + ";base64," + Convert.ToBase64String(image.Data) + m.Groups["q"].Value;
+        });
+    }
+
+    /// <summary>生成完整阅读页面。</summary>
+    public static string Build(string? subject, string? senderName, string? senderAddress, string? dateText, string body, bool? isHtml = null, IReadOnlyList<LocalMailAttachment>? attachments = null, IReadOnlyList<LocalMailInlineImage>? inlineImages = null, bool allowRemoteImages = false)
+    {
+        var htmlBody = isHtml ?? LooksLikeHtml(body);
+        var content = htmlBody
+            ? PrepareHtmlBody(body, inlineImages, allowRemoteImages)
             : $"<pre class='plain'>{Encode(body)}</pre>";
+        var remoteBlocked = htmlBody && !allowRemoteImages && HasRemoteImageReferences(body);
+        var remoteNote = remoteBlocked
+            ? "    <div class='remote-images'><b>已阻止远程图片。</b> 发件人不能靠这封邮件的图片知道你打开了它。<a href='keepraw-show-images:'>显示图片</a> <a href='keepraw-show-images-always:'>总是显示此发件人的图片</a></div>\n"
+            : string.Empty;
 
         return Page($@"
     <h2>{Encode(subject)}</h2>
@@ -61,10 +95,27 @@ public static partial class ReaderDocument
         <p><b>From:</b> {Encode(senderName)} &lt;{Encode(senderAddress)}&gt;</p>
         <p><b>Date:</b> {Encode(dateText)}</p>
     </div>
-    <div class='email-content'>
+{remoteNote}    <div class='email-content'>
 {content}
     </div>
-{AttachmentList(attachments)}");
+{AttachmentList(attachments)}", allowRemoteImages ? ContentSecurityPolicyWithRemoteImages : ContentSecurityPolicy);
+    }
+
+
+    /// <summary>解析阅读页附件链接。打开和另存为使用不同 scheme，兼容旧版 keepraw-attachment: 作为打开。</summary>
+    public static bool TryParseAttachmentLink(string? uri, out int index, out bool saveAs)
+    {
+        index = -1;
+        saveAs = false;
+        if (string.IsNullOrEmpty(uri)) return false;
+        const string openPrefix = "keepraw-attachment-open:";
+        const string savePrefix = "keepraw-attachment-save:";
+        const string legacyPrefix = "keepraw-attachment:";
+        string? number = null;
+        if (uri.StartsWith(openPrefix, StringComparison.Ordinal)) number = uri[openPrefix.Length..];
+        else if (uri.StartsWith(savePrefix, StringComparison.Ordinal)) { number = uri[savePrefix.Length..]; saveAs = true; }
+        else if (uri.StartsWith(legacyPrefix, StringComparison.Ordinal)) number = uri[legacyPrefix.Length..];
+        return number != null && int.TryParse(number, out index);
     }
 
     private static string AttachmentList(IReadOnlyList<LocalMailAttachment>? attachments)
@@ -73,7 +124,7 @@ public static partial class ReaderDocument
         var items = string.Join("", attachments.Select(a =>
         {
             var size = a.EncodedSize > 0 ? $" ({Math.Max(1, a.EncodedSize / 1024)} KB)" : "";
-            return $"<li><a href='keepraw-attachment:{a.Index}'>{Encode(a.FileName)}</a>{Encode(size)}</li>";
+            return $"<li>{Encode(a.FileName)}{Encode(size)} <a href='keepraw-attachment-open:{a.Index}'>打开</a> <a href='keepraw-attachment-save:{a.Index}'>另存为</a></li>";
         }));
         return $"    <div class='attachments'><p><b>Attachments</b></p><ul>{items}</ul></div>";
     }
@@ -88,10 +139,10 @@ public static partial class ReaderDocument
         <p class='hint'>点击“重试”会重新从服务器下载正文。</p>
     </div>");
 
-    private static string Page(string inner) => $@"<!DOCTYPE html>
+    private static string Page(string inner, string contentSecurityPolicy = ContentSecurityPolicy) => $@"<!DOCTYPE html>
 <html>
 <head>
-    <meta http-equiv='Content-Security-Policy' content=""{ContentSecurityPolicy}"" />
+    <meta http-equiv='Content-Security-Policy' content=""{contentSecurityPolicy}"" />
     <meta charset='utf-8' />
     <meta name='viewport' content='width=device-width, initial-scale=1.0' />
     <meta name='referrer' content='no-referrer' />
@@ -105,6 +156,9 @@ public static partial class ReaderDocument
         .error {{ border: 1px solid #e0b4b4; background: #fff6f6; color: #9f3a38; padding: 12px 16px; border-radius: 4px; }}
         .error .hint {{ color: #666; font-size: 13px; }}
         .attachments {{ border-top: 1px solid #eee; margin-top: 20px; padding-top: 10px; color: #666; font-size: 14px; }}
+        .attachments a {{ margin-left: 8px; }}
+        .remote-images {{ border: 1px solid #e5c46b; background: #fff8df; color: #5f4b00; padding: 10px 12px; margin-bottom: 16px; border-radius: 4px; }}
+        .remote-images a {{ margin-left: 10px; }}
     </style>
 </head>
 <body>
@@ -126,7 +180,7 @@ public static partial class ReaderDocument
         try
         {
             var content = await LocalMailReader.LoadAsync(path, ct).ConfigureAwait(false);
-            return BodyLoadResult.Ok(content.Body, content.IsHtml, content.Attachments);
+            return BodyLoadResult.Ok(content.Body, content.IsHtml, content.Attachments, content.InlineImages);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MimeKit.ParseException)
         {
@@ -140,7 +194,7 @@ public static partial class ReaderDocument
     [GeneratedRegex(@"<script\b[^>]*>.*?</script\s*>|<script\b[^>]*/?>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex ScriptRegex();
 
-    [GeneratedRegex(@"</?(base|iframe|frame|frameset|object|embed|applet|form)\b[^>]*>", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"</?(base|iframe|frame|frameset|object|embed|applet|form|link)\b[^>]*>", RegexOptions.IgnoreCase)]
     private static partial Regex DangerousTagRegex();
 
     [GeneratedRegex(@"<meta\b[^>]*>", RegexOptions.IgnoreCase)]
@@ -148,4 +202,22 @@ public static partial class ReaderDocument
 
     [GeneratedRegex(@"</?(html|head|body)\b[^>]*>", RegexOptions.IgnoreCase)]
     private static partial Regex DocumentTagRegex();
+
+    [GeneratedRegex(@"(?<lead>\s(?:src|poster)\s*=\s*)(?<q>[\x22'])cid:(?<cid>[^\x22']+)\k<q>", RegexOptions.IgnoreCase)]
+    private static partial Regex CidSourceRegex();
+
+    [GeneratedRegex(@"(?<lead>\s(?:src|poster)\s*=\s*)(?:[\x22'](?:https?:)?//[^\x22']*[\x22']|(?:https?:)?//[^\s>]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex RemoteSourceRegex();
+
+    [GeneratedRegex(@"\ssrcset\s*=\s*(?:[\x22'][^\x22']*[\x22']|[^\s>]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex SourceSetRegex();
+
+    [GeneratedRegex(@"url\(\s*[\x22']?(?:https?:)?//[^\x22')\s]+[\x22']?\s*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex CssUrlRegex();
+
+    [GeneratedRegex(@"(?:<(?:img|input|source)\b[^>]*\s(?:src|srcset)\s*=\s*[\x22']?(?:https?:)?//)|(?:url\(\s*[\x22']?(?:https?:)?//)", RegexOptions.IgnoreCase)]
+    private static partial Regex RemoteImageProbeRegex();
+
+    [GeneratedRegex(@"<svg\b[^>]*>.*?</svg\s*>|<svg\b[^>]*/?>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex SvgRegex();
 }

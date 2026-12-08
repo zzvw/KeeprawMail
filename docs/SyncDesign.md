@@ -174,3 +174,16 @@
 - 发送入队或用户明确取消后删除本地草稿映射；已知服务器 UID 的草稿也会永久删除。
 
 结构版本 10 的改动是幂等的：只给 `Accounts` 增加两列并新增 `OutgoingMessages` / `ComposeDrafts` 两张表，不删除账号、邮件、正文缓存或凭据。删除账号时，这两张表在删除账号行的同一事务内清理，对应本地目录随后删除。
+
+## 13. 阅读页附件、远程图片与会话元数据
+
+结构版本 11 只给 `Emails` 增加 `HasAttachment`、`MessageId`、`InReplyTo`、`ReferencesText`、`LocalParseVersion` 五列；迁移幂等，不删除账号、邮件、正文缓存或凭据。列名使用 `ReferencesText` 是因为 `REFERENCES` 是 SQLite 语法关键字。`LocalParseVersion=0` 表示升级前已经完整的 `.eml` 还没有回本机文件补解析。
+
+元数据来源分两层：
+
+1. 邮件头同步只从 IMAP ENVELOPE 保存 `MessageId` 和 `In-Reply-To`，它不会覆盖已经从完整 `.eml` 解析出的 `ReferencesText`。
+2. 完整 `.eml` 已在本机或新下载完成时，`RawMessageDownloader` 用 `LocalMailReader` 重新解析附件、`Message-ID`、`In-Reply-To`、`References` 并补齐数据库；后台完整下载遇到 `LocalParseVersion=0` 且文件仍存在的旧邮件时只回本机文件补解析，不重新下载。
+
+阅读页附件不是网络附件清单：附件名、内嵌图片和保存内容都来自本机 `.eml`。`cid:` 图片在本地解码成 `data:` 后插入阅读 HTML；默认远程图片不允许加载，只有用户点击“显示图片”或已记住该发件人后，生成的页面才改用允许 `https:` / `http:` 图片的 CSP。
+
+会话归并算法在 Core，只用 `Message-ID` / `In-Reply-To` / `References`，不按主题猜测。界面把当前已加载并分页到内存的邮件交给算法折叠；设置关闭后同一批邮件立即按每封一行显示。边界：尚未滚动加载的成员不会提前计入会话数，加载更多后重新计算。

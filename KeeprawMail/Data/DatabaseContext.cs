@@ -260,6 +260,10 @@ namespace KeeprawMail.Data
                 BodySize = e.BodySize,
                 BodyState = e.BodyState,
                 BodyError = e.BodyError,
+                HasAttachment = e.HasAttachment,
+                MessageId = e.MessageId,
+                InReplyTo = e.InReplyTo,
+                References = e.References,
             }).ToList());
 
         /// <summary>
@@ -314,6 +318,10 @@ namespace KeeprawMail.Data
             BodyState = r.BodyState,
             BodyError = r.BodyError,
             IsLocal = r.IsLocal,
+            HasAttachment = r.HasAttachment,
+            MessageId = r.MessageId,
+            InReplyTo = r.InReplyTo,
+            References = r.References,
             SearchContext = r.SearchContext,
             SearchHighlights = r.SearchHighlights,
         };

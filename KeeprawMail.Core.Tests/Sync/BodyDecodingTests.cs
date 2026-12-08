@@ -115,7 +115,10 @@ public class BodyDecodingTests
         var r = await FetchAsync(new Multipart("mixed") { related, new TextPart(TextFormat.Plain) { Text = "trailer" } });
         Assert.True(r.IsHtml);
         Assert.Contains("related html", r.Body);
-        Assert.Contains(r.Attachments, a => a.ContentType == "image/png");
+        Assert.DoesNotContain(r.Attachments, a => a.ContentType == "image/png");
+        var inline = Assert.Single(r.InlineImages);
+        Assert.Equal("logo", inline.ContentId);
+        Assert.Equal(200_000, inline.Data.Length);
     }
 
     [Fact]
