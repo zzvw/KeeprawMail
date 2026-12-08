@@ -4,24 +4,25 @@ KeeprawMail 是一个本地优先的 Windows 原生邮件客户端。界面使�
 
 ## 当前能做什么
 
-- 添加 Gmail（OAuth）和 Outlook / Hotmail / Microsoft 365（OAuth）账号，以及 QQ、163、126、iCloud、Yahoo、Yandex、Sina 或自定义 IMAP/SMTP 账号；QQ / 163 类账号使用授权码或密码。
-- 手动同步多个账号的邮件头；同一账号串行、不同账号并发；支持增量同步、Flags 同步和服务器端删除核对。同步后后台用 `BODY.PEEK[]` 把完整原始邮件下载成本机标准 `.eml` 文件。
-- 首页显示所有账号的统一收件箱（只显示 INBOX），按真实接收时间排序，并按 Windows 当前时区显示时间；滚动到底部继续按页加载，不再有每账号 100 封上限。
-- 完整邮件下载到本地后，从 `.eml` 解析正文、摘要和附件列表；HTML 正文在禁用脚本的 WebView2 中显示。尚未下载的邮件打开时会优先下载这一封。
-- 点击阅读页中的附件链接时，从本地 `.eml` 解码并保存附件，不访问服务器。
-- 每个账号可设置下载全部邮件、只下载最近 N 天，或让超过 N MB 的邮件先只下邮件头；后台下载进度可暂停、继续、取消。
-- 本地搜索已同步邮件的主题、发件人姓名、发件人邮箱和摘要；中文按子串匹配。
-- 新建、回复、转发 HTML 邮件并通过 SMTP 发送；撰写内容会保存为本地草稿。
-- 全局或按账号配置 HTTP / SOCKS5 代理；IMAP、SMTP、OAuth Token 交换与刷新都走同一套代理与 TLS 校验策略。
-- 账号密码、OAuth Token 和代理密码使用当前 Windows 用户的 DPAPI 加密保存，不以明文写入 SQLite。
+- **账号**：Gmail（OAuth）、Outlook / Hotmail / Microsoft 365（OAuth）、QQ / 163 等授权码邮箱，以及任意 IMAP/SMTP。没有自己的账号体系，不上传任何数据。
+- **本地完整邮件**：同步邮件头后，后台把完整原始邮件下载成标准 `.eml`；正文、附件都从本机 `.eml` 读取，断网也能看。每个账号可设置下载全部、只下载最近 N 天，或大邮件先只下邮件头。
+- **全文搜索**：搜索完整正文、主题、发件人、收件人、抄送和附件名，中文按子串匹配；搜索不联网。见 [docs/SearchDesign.md](docs/SearchDesign.md)。
+- **文件夹与统一收件箱**：统一收件箱加各账号的文件夹导航；自动收信（IMAP IDLE，不支持时轮询）和 Windows 通知。
+- **邮件操作**：删除、归档、移动、已读、星标都先改服务器、成功后再改本地；失败会在界面上列出原因。见 [docs/MailOperationsDesign.md](docs/MailOperationsDesign.md)。
+- **写信**：新建、回复、转发 HTML 邮件，经本地发件箱由 SMTP 发出；草稿保存在本地。发送中途程序退出的邮件不会自动重发，由你确认。
+- **阅读页**：HTML 正文在禁用脚本的 WebView2 中显示；远程图片默认不加载，点“显示图片”后由主程序经应用代理下载，只允许 HTTPS。
+- **备份**：整个数据目录拷走就是邮件备份；也可导出 / 恢复 ZIP、导入导出 `.eml` 和 mbox、使用便携模式。见 [docs/Backup.md](docs/Backup.md)。
+- **代理与 TLS**：全局或按账号配置 HTTP / SOCKS5 代理；IMAP、SMTP、OAuth、远程图片走同一套代理与证书校验。
+- **凭据**：密码、OAuth Token、代理密码用当前 Windows 用户的 DPAPI 加密保存，数据库里没有存放它们的列。
+- **插件与 MCP**：AI 等能力只通过插件提供，插件运行在独立进程里；主程序自带的 MCP 服务端默认关闭。不装插件、不开 MCP 时，程序不发任何 AI 相关请求。见 [docs/PluginDesign.md](docs/PluginDesign.md)。
 
-## 当前不能做什么
+## 限制
 
-- 还没有完整的正文全文搜索：搜索只覆盖主题、发件人和摘要，完整正文、附件名、附件内容、收件人和抄送暂不可搜索。设计说明见 [docs/SearchDesign.md](docs/SearchDesign.md)。
-- 还没下载完成的邮件断网时不能阅读；刚添加账号或刚改宽下载策略后，需要等后台完整下载结束。
-- 首页只显示统一收件箱；暂时没有浏览已发送、归档、垃圾箱等文件夹的导航界面。
-- 凭据用 DPAPI 绑定当前 Windows 用户。复制 `%LOCALAPPDATA%\KeeprawMail\` 可以备份邮件和设置，但换电脑或换 Windows 用户后凭据无法解密，需要重新输入授权码或重新登录 Gmail / Microsoft。
-- AI / MCP 插件体系还没有实现；当前主程序也不包含 AI 功能。
+- 本版本不升级旧版本的数据，也不能回退到旧版本。数据库结构版本不是 14 的数据目录会被拒绝打开（窗口里说明原因，文件不会被改动）；需要把数据目录移走或清空后重新添加账号、重新同步。
+- 还没下载完成的邮件断网时不能阅读，也搜不到它的完整正文；附件文件的内容不能搜索，只能搜附件名。
+- 凭据绑定当前 Windows 用户：换电脑或换 Windows 用户后需要重新输入授权码或重新登录，或者使用备份 ZIP 的“加密导出凭据”。
+- 系统浏览器里的 OAuth 登录页使用浏览器自己的代理设置，不受应用代理控制。
+- Windows 界面相关的行为还没有全部人工验收，清单和状态见 [docs/WindowsManualVerification.md](docs/WindowsManualVerification.md)。
 
 ## 构建与测试
 
@@ -68,7 +69,7 @@ IMAP、SMTP、HTTPS 使用统一的证书校验：证书不受信任、主机名
 
 数据默认在 `%LOCALAPPDATA%\KeeprawMail\`：
 
-- `keepraw.db`：账号（不含明文密码/Token）、邮件元数据、摘要、完整下载状态、同步状态、设置。它只是索引，丢失后可由 `Emails\` 重建邮件索引。
+- `keepraw.db`：账号（没有密码 / Token 列）、邮件元数据、搜索索引、同步状态、设置。它只是索引，丢失后可由 `Emails\` 重建邮件索引。
 - `Emails\`：按账号 / 文件夹保存的完整标准 `.eml` 原始邮件。
 - `Drafts\`：本地草稿。
 - `credentials\`：DPAPI 加密后的密码、OAuth Token 和代理凭据。
@@ -78,8 +79,11 @@ IMAP、SMTP、HTTPS 使用统一的证书校验：证书不受信任、主机名
 
 - [IMAP 同步与本地完整邮件设计](docs/SyncDesign.md)
 - [本地搜索设计](docs/SearchDesign.md)
-- [凭据存储与迁移](docs/CredentialStorage.md)
+- [邮件操作设计](docs/MailOperationsDesign.md)
+- [备份、迁移和便携模式](docs/Backup.md)
+- [凭据存储](docs/CredentialStorage.md)
+- [代理配置](docs/ProxyConfiguration.md)
+- [插件系统与 MCP 设计](docs/PluginDesign.md)
 - [如何获取 Gmail Client ID](docs/HowToGetGmailClientId.md)
 - [如何获取 Microsoft Client ID](docs/HowToGetMicrosoftClientId.md)
-- [代理配置](docs/ProxyConfiguration.md)
 - [Windows 手工验收清单](docs/WindowsManualVerification.md)

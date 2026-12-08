@@ -24,9 +24,6 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
   * `None (Direct Connection)`：该账号强制直连，忽略全局代理。
   * `HTTP` / `SOCKS5`：该账号使用自己的代理，覆盖全局。
 
-> 旧版本在添加账号时会把当时的全局代理**拷贝**进账号。升级后，这些旧账号的设置按“覆盖”处理，行为不变；
-> 如需改为继承，在 Edit Proxy 中选择 `Use Global Settings`。
-
 代理配置不合法（选择了 HTTP/SOCKS5 却没填主机、端口不在 1–65535）时会**直接报错**，不会再静默改为直连。
 
 ## 协议说明
@@ -34,8 +31,7 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
 * **HTTP**：HTTP 代理。HTTPS、IMAP、SMTP 都通过 `CONNECT` 隧道转发，TLS 端到端，代理看不到内容。
 * **SOCKS5**：真正的 SOCKS5（RFC 1928）协议，域名交给代理端解析。
   * HttpClient 使用 .NET 原生 `socks5://` 支持；IMAP/SMTP 使用 MailKit 的 `Socks5Client`。
-  * 旧版本曾把 SOCKS5 配置当成 HTTP 代理发给 OAuth 请求（只在 Mixed 端口碰巧可用），本版本已移除。
-* **SOCKS4 / SOCKS4A**：不再支持。若旧数据库里有这类配置，连接时会提示改为 SOCKS5 或 HTTP。
+* **SOCKS4 / SOCKS4A**：不支持。
 * 支持需要用户名/密码认证的 HTTP 代理（`Proxy-Authorization: Basic`）和 SOCKS5 代理（RFC 1929 用户名/密码握手）。
 
 ### 代理认证
@@ -64,7 +60,7 @@ Keepraw Mail 所有出站连接都通过同一个代理解析器（`ProxyResolve
 
 IMAP、SMTP、HTTPS 共用同一套校验策略（`TlsPolicy`）：
 
-* 开启证书吊销检查（旧版本为“提速”关闭了 IMAP 的吊销检查，已恢复）；
+* 开启证书吊销检查；
 * 证书不受信任、主机名不匹配、过期、**已被吊销** → 拒绝连接；
 * 仅当唯一的问题是“吊销状态未知 / 吊销服务器不可达”时放行（与主流浏览器的软失败策略一致），
   因为在需要代理的网络中 CRL/OCSP 服务器常常无法直连。
@@ -75,5 +71,5 @@ IMAP、SMTP、HTTPS 共用同一套校验策略（`TlsPolicy`）：
 ## 相关文档
 
 - [如何获取 Gmail Client ID](HowToGetGmailClientId.md)
-- [凭据存储与迁移](CredentialStorage.md)
+- [凭据存储](CredentialStorage.md)
 - [如何获取 Microsoft Client ID](HowToGetMicrosoftClientId.md)
