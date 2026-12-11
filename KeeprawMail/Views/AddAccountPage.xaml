@@ -7,175 +7,141 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="24,16,24,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+    <!-- 一列内容，最宽 560，窗口更宽时居中。顺序：选邮箱 → 填这个邮箱需要的东西 → 高级设置（默认收起） → 按钮 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="624" Padding="32,32,32,40" Spacing="{StaticResource KrSpace4}">
+            <StackPanel Spacing="{StaticResource KrSpace1}" Margin="0,0,0,8">
+                <TextBlock Text="添加邮箱账号" Style="{StaticResource KrPageTitleStyle}"/>
+                <TextBlock Text="选好邮箱，填上地址和密码就可以了。邮件只保存在这台电脑上。"
+                           Style="{StaticResource KrBodyStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
 
-        <!-- 标题 -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,24" Orientation="Horizontal" Spacing="12">
-            <Button Background="Transparent" BorderThickness="0" Click="CancelButton_Click">
-                <FontIcon Glyph="&#xE72B;"/> <!-- Back Arrow -->
-            </Button>
-            <TextBlock Text="添加邮箱账号" 
-                       Style="{StaticResource KrPageTitleStyle}"
-                       VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <!-- 表单区域 -->
-        <ScrollViewer Grid.Row="1">
-            <StackPanel Spacing="8" Width="640" HorizontalAlignment="Left">
-                <Border Style="{StaticResource KrCardStyle}">
-                <StackPanel Spacing="12">
-                <!-- 服务商选择 -->
-                <TextBlock Text="邮箱服务商" Style="{StaticResource KrLabelStyle}"/>
-                <ComboBox x:Name="ProviderComboBox" 
-                          HorizontalAlignment="Stretch"
-                          SelectionChanged="ProviderComboBox_SelectionChanged">
-                    <ComboBoxItem Content="Gmail" Tag="Gmail"/>
-                    <ComboBoxItem Content="Outlook / Hotmail / Microsoft 365" Tag="Outlook"/>
-                    <ComboBoxItem Content="QQ 邮箱" Tag="QQ"/>
-                    <ComboBoxItem Content="163 邮箱" Tag="Netease163"/>
-                    <ComboBoxItem Content="126 邮箱" Tag="Netease126"/>
-                    <ComboBoxItem Content="iCloud" Tag="iCloud"/>
-                    <ComboBoxItem Content="Yahoo" Tag="Yahoo"/>
-                    <ComboBoxItem Content="Yandex" Tag="Yandex"/>
-                    <ComboBoxItem Content="新浪邮箱" Tag="Sina"/>
-                    <ComboBoxItem Content="自定义" Tag="Custom" IsSelected="True"/>
-                </ComboBox>
-
-                <!-- 邮箱地址 -->
-                <TextBlock Text="邮箱地址" Style="{StaticResource KrLabelStyle}"/>
-                <TextBox x:Name="EmailTextBox" 
-                         PlaceholderText="example@gmail.com"
-                         TextChanged="EmailTextBox_TextChanged"/>
-
-                <!-- 密码/授权码 -->
-                <TextBlock Text="密码或授权码" Style="{StaticResource KrLabelStyle}"/>
-                <PasswordBox x:Name="PasswordBox" 
-                             PlaceholderText="请输入密码或授权码"/>
-                
-                <InfoBar x:Name="PasswordHintInfoBar"
-                         IsOpen="False"
-                         Severity="Informational"
-                         Title="提示"
-                         Message="QQ 邮箱和网易邮箱需要使用授权码，而非登录密码。请前往邮箱网页端设置中生成授权码。"/>
-
-                <!-- OAuth 登录按钮 (仅 Gmail/Outlook) -->
-                <Button x:Name="OAuthLoginButton"
-                        Content="使用 Google 登录"
-                        HorizontalAlignment="Stretch"
-                        Click="OAuthLoginButton_Click"
-                        Visibility="Collapsed"
-                        Height="{StaticResource KrSpace10}"/>
+            <!-- 第一步：选邮箱 -->
+            <Border Style="{StaticResource KrCardStyle}">
+                <StackPanel Spacing="{StaticResource KrSpace3}">
+                    <TextBlock Text="你用的是哪种邮箱" Style="{StaticResource KrCardTitleStyle}"/>
+                    <ComboBox x:Name="ProviderComboBox"
+                              PlaceholderText="请选择"
+                              HorizontalAlignment="Stretch"
+                              SelectionChanged="ProviderComboBox_SelectionChanged">
+                        <ComboBoxItem Content="QQ 邮箱" Tag="QQ"/>
+                        <ComboBoxItem Content="163 邮箱" Tag="Netease163"/>
+                        <ComboBoxItem Content="126 邮箱" Tag="Netease126"/>
+                        <ComboBoxItem Content="Gmail" Tag="Gmail"/>
+                        <ComboBoxItem Content="Outlook / Hotmail / Microsoft 365" Tag="Outlook"/>
+                        <ComboBoxItem Content="iCloud" Tag="iCloud"/>
+                        <ComboBoxItem Content="Yahoo" Tag="Yahoo"/>
+                        <ComboBoxItem Content="Yandex" Tag="Yandex"/>
+                        <ComboBoxItem Content="新浪邮箱" Tag="Sina"/>
+                        <ComboBoxItem Content="其他邮箱（自己填服务器）" Tag="Custom"/>
+                    </ComboBox>
                 </StackPanel>
-                </Border>
+            </Border>
 
-                <!-- IMAP 设置 -->
-                <TextBlock Text="服务器" Style="{StaticResource KrSectionHeadingStyle}" Margin="0,12,0,0"/>
-                <Border Style="{StaticResource KrCardStyle}">
-                <StackPanel Spacing="12">
-                <TextBlock Text="IMAP 服务器" Style="{StaticResource KrLabelStyle}"/>
-                <TextBox x:Name="ImapServerTextBox" PlaceholderText="imap.example.com"/>
-                
-                <TextBlock Text="IMAP 端口" Style="{StaticResource KrLabelStyle}"/>
-                <NumberBox x:Name="ImapPortNumberBox" 
-                           Value="993" 
-                           Minimum="1" 
-                           Maximum="65535"
-                           SpinButtonPlacementMode="Inline"/>
+            <!-- 第二步：这个邮箱需要填的东西 -->
+            <Border x:Name="SignInCard" Style="{StaticResource KrCardStyle}" Visibility="Collapsed">
+                <StackPanel Spacing="{StaticResource KrSpace4}">
+                    <TextBlock Text="登录信息" Style="{StaticResource KrCardTitleStyle}"/>
 
-                <!-- SMTP 设置 -->
-                <TextBlock Text="SMTP 服务器" Style="{StaticResource KrLabelStyle}"/>
-                <TextBox x:Name="SmtpServerTextBox" PlaceholderText="smtp.example.com"/>
-                
-                <TextBlock Text="SMTP 端口" Style="{StaticResource KrLabelStyle}"/>
-                <NumberBox x:Name="SmtpPortNumberBox" 
-                           Value="465" 
-                           Minimum="1" 
-                           Maximum="65535"
-                           SpinButtonPlacementMode="Inline"/>
+                    <TextBlock x:Name="UnavailableText" Style="{StaticResource KrBodyStyle}" TextWrapping="Wrap" Visibility="Collapsed"/>
+
+                    <TextBox x:Name="EmailTextBox" Header="邮箱地址" PlaceholderText="name@example.com" TextChanged="EmailTextBox_TextChanged"/>
+
+                    <StackPanel x:Name="PasswordPanel" Spacing="{StaticResource KrSpace2}">
+                        <PasswordBox x:Name="PasswordBox" Header="密码"/>
+                        <TextBlock x:Name="PasswordCaption" Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <!-- 怎么拿到授权码 / 应用专用密码：一步一步写清楚 -->
+                    <Border x:Name="HelpPanel"
+                            Background="{ThemeResource KrSurfaceSecondaryBrush}"
+                            CornerRadius="{StaticResource KrRadiusMd}"
+                            Padding="16,12,16,8"
+                            Visibility="Collapsed">
+                        <StackPanel Spacing="{StaticResource KrSpace2}">
+                            <TextBlock x:Name="HelpTitle" Style="{StaticResource KrLabelStyle}"/>
+                            <StackPanel x:Name="HelpSteps" Spacing="{StaticResource KrSpace1}"/>
+                            <StackPanel x:Name="HelpLinks"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 网页登录：Outlook 只有这一种；Gmail 只在配置了登录凭据时才出现 -->
+                    <StackPanel x:Name="OAuthPanel" Spacing="{StaticResource KrSpace2}" Visibility="Collapsed">
+                        <TextBlock x:Name="OAuthCaption" Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+                        <Button x:Name="OAuthLoginButton" HorizontalAlignment="Left" Click="OAuthLoginButton_Click"/>
+                    </StackPanel>
                 </StackPanel>
-                </Border>
+            </Border>
 
-                <!-- 代理配置区域 -->
-                <TextBlock Text="代理（可选）"
-                           Style="{StaticResource KrSectionHeadingStyle}"
-                           Margin="0,12,0,0"/>
-                <TextBlock Text="保持“跟随全局代理”就使用设置页里的代理。"
-                           Style="{StaticResource KrCaptionStyle}"
-                           TextWrapping="Wrap"/>
-                <Border Style="{StaticResource KrCardStyle}">
-                <StackPanel Spacing="12">
-                    <ComboBox x:Name="AccountProxyTypeComboBox" 
-                              Header="代理类型" 
-                              SelectionChanged="AccountProxyType_Changed"
-                              HorizontalAlignment="Stretch">
+            <!-- 高级设置：已知邮箱默认收起，“其他邮箱”默认展开 -->
+            <Expander x:Name="AdvancedExpander"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch"
+                      Visibility="Collapsed">
+                <Expander.Header>
+                    <StackPanel Padding="0,12,0,12">
+                        <TextBlock x:Name="AdvancedTitle" Text="高级设置" Style="{StaticResource KrCardTitleStyle}"/>
+                        <TextBlock x:Name="AdvancedCaption" Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Expander.Header>
+                <StackPanel Spacing="{StaticResource KrSpace4}">
+                    <TextBlock Text="服务器" Style="{StaticResource KrLabelStyle}"/>
+                    <Grid ColumnSpacing="{StaticResource KrSpace3}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="160"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ImapServerTextBox" Header="收信服务器（IMAP）" PlaceholderText="imap.example.com"/>
+                        <NumberBox x:Name="ImapPortNumberBox" Grid.Column="1" Header="端口" Value="993" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Inline"/>
+                    </Grid>
+                    <Grid ColumnSpacing="{StaticResource KrSpace3}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="160"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SmtpServerTextBox" Header="发信服务器（SMTP）" PlaceholderText="smtp.example.com"/>
+                        <NumberBox x:Name="SmtpPortNumberBox" Grid.Column="1" Header="端口" Value="465" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Inline"/>
+                    </Grid>
+                    <TextBlock Text="这些地址和端口在邮箱官网的帮助里能查到，一般搜“IMAP 设置”。" Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+
+                    <Border Height="1" Background="{ThemeResource KrDividerBrush}"/>
+
+                    <TextBlock Text="代理" Style="{StaticResource KrLabelStyle}"/>
+                    <TextBlock Text="直接连不上这个邮箱时才需要代理，否则不用管。选“跟随全局代理”，就用 设置 → 网络代理 里填的那一个。"
+                               Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+                    <ComboBox x:Name="AccountProxyTypeComboBox" SelectionChanged="AccountProxyType_Changed" HorizontalAlignment="Stretch">
                         <ComboBoxItem Content="跟随全局代理" Tag="GLOBAL" IsSelected="True"/>
                         <ComboBoxItem Content="不使用代理（直接连接）" Tag="NONE"/>
                         <ComboBoxItem Content="HTTP" Tag="HTTP"/>
                         <ComboBoxItem Content="SOCKS5" Tag="SOCKS5"/>
                     </ComboBox>
-                    
-                    <!-- 代理类型说明 -->
-                    <InfoBar 
-                        Severity="Informational"
-                        IsOpen="True"
-                        IsClosable="False">
-                        <InfoBar.Content>
-                            <StackPanel Spacing="6">
-                                <TextBlock TextWrapping="Wrap">
-                                    <Bold>HTTP</Bold>: HTTP 代理（IMAP/SMTP/HTTPS 通过 CONNECT 隧道）。Clash/v2rayN 的 HTTP 端口或 Mixed 端口均可。
-                                </TextBlock>
-                                <TextBlock TextWrapping="Wrap">
-                                    <Bold>SOCKS5</Bold>: 真正的 SOCKS5 协议。请填写代理软件的 SOCKS5 端口或 Mixed 端口；纯 HTTP 端口不能选 SOCKS5。
-                                </TextBlock>
-                                <TextBlock TextWrapping="Wrap"
-                                           Foreground="{ThemeResource KrOnInfoBgBrush}"
-                                           FontWeight="SemiBold">
-                                    浏览器登录页使用浏览器/系统自己的代理设置，这里的代理只作用于本应用的网络请求。
-                                </TextBlock>
-                            </StackPanel>
-                        </InfoBar.Content>
-                    </InfoBar>
-                    
-                    <TextBox x:Name="AccountProxyHostTextBox" 
-                             Header="代理地址" 
-                             PlaceholderText="127.0.0.1"
-                             IsEnabled="False"/>
-                    <NumberBox x:Name="AccountProxyPortNumberBox" 
-                               Header="代理端口" 
-                               Value="7890" 
-                               Minimum="1" 
-                               Maximum="65535"
-                               SpinButtonPlacementMode="Inline"
-                               IsEnabled="False"/>
-                    <TextBox x:Name="AccountProxyUsernameTextBox"
-                             Header="代理用户名（可空）"
-                             IsEnabled="False"/>
-                    <PasswordBox x:Name="AccountProxyPasswordBox"
-                                 Header="代理密码（可空，保存在安全凭据存储）"
-                                 IsEnabled="False"/>
+                    <StackPanel x:Name="AccountProxyFields" Spacing="{StaticResource KrSpace4}" Visibility="Collapsed">
+                        <Grid ColumnSpacing="{StaticResource KrSpace3}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="160"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="AccountProxyHostTextBox" Header="地址" PlaceholderText="127.0.0.1"/>
+                            <NumberBox x:Name="AccountProxyPortNumberBox" Grid.Column="1" Header="端口" Value="7890" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Inline"/>
+                        </Grid>
+                        <Grid ColumnSpacing="{StaticResource KrSpace3}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="AccountProxyUsernameTextBox" Header="用户名（没有就留空）"/>
+                            <PasswordBox x:Name="AccountProxyPasswordBox" Grid.Column="1" Header="密码（没有就留空）"/>
+                        </Grid>
+                        <TextBlock Text="类型、地址和端口照你的代理软件里显示的填。软件里写的是 HTTP 端口就选 HTTP，写的是 SOCKS5 端口就选 SOCKS5，写“混合端口”的两种都可以；选错了会连不上。"
+                                   Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap"/>
+                    </StackPanel>
                 </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
+            </Expander>
 
-        <!-- 底部按钮 -->
-        <StackPanel Grid.Row="2" 
-                    Orientation="Horizontal" 
-                    HorizontalAlignment="Right" 
-                    Spacing="12" 
-                    Margin="0,16,0,0">
-            <Button Content="取消" 
-                    Click="CancelButton_Click" 
-                    MinWidth="100"/>
-            <Button Content="保存" 
-                    Click="SaveButton_Click" 
-                    Style="{StaticResource KrPrimaryButtonStyle}" 
-                    MinWidth="100"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="{StaticResource KrSpace2}" Margin="0,8,0,0">
+                <Button Content="取消" Click="CancelButton_Click" MinWidth="96"/>
+                <Button x:Name="SaveButton" Content="添加账号" Click="SaveButton_Click" Style="{StaticResource KrPrimaryButtonStyle}" MinWidth="96" Visibility="Collapsed"/>
+            </StackPanel>
         </StackPanel>
-    </Grid>
+    </ScrollViewer>
 </Page>

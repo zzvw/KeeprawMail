@@ -91,6 +91,7 @@ namespace KeeprawMail.Services
                 try
                 {
                     mailboxes = await session.ListMailboxesAsync(cancellationToken);
+                    DiagnosticLog.Write("imap", $"{account.Email} folders: {string.Join(" | ", mailboxes.Select(m => m.Name))}");
                     if (!mailboxes.Any(m => m.Name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)))
                         throw new MailSyncException(SyncStage.ListFolders, "服务器没有返回收件箱（INBOX）。");
                 }

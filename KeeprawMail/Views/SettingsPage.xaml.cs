@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace KeeprawMail.Views
 {
-    public sealed partial class SettingsPage : Page
+    public sealed partial class SettingsPage : Page, ITitleBarContent
     {
         private bool _loadingConversationSetting;
         private bool _loadingGeneralSettings;
@@ -24,6 +24,28 @@ namespace KeeprawMail.Views
         {
             this.InitializeComponent();
             CategoryList.SelectedIndex = 0;
+            ShowAboutLogo();
+            ActualThemeChanged += (_, _) => ShowAboutLogo();
+        }
+
+        private void ShowAboutLogo() =>
+            AboutLogo.Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri(
+                ActualTheme == ElementTheme.Dark
+                    ? "ms-appx:///Assets/Keepraw/keepraw-lockup-dark.svg"
+                    : "ms-appx:///Assets/Keepraw/keepraw-lockup-light.svg"));
+
+        /// <summary>窗口最上面可拖动的那一条里，只有“← 设置”要点。</summary>
+        public IEnumerable<Windows.Foundation.Rect> TitleBarClickableRects()
+        {
+            yield return BackButton.TransformToVisual(null)
+                .TransformBounds(new Windows.Foundation.Rect(0, 0, BackButton.ActualWidth, BackButton.ActualHeight));
+        }
+
+        private void BackButton_Click(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(MailPage));
+
+        private void AddAccount_Click(object sender, RoutedEventArgs e)
+        {
+            if (App.MainWindowInstance is MainWindow window) window.ShowAddAccount();
         }
 
         /// <summary>左侧选一个分类，右侧只显示这个分类的设置。</summary>
@@ -68,7 +90,14 @@ namespace KeeprawMail.Views
                     NotificationsToggle.IsOn = await App.SettingsService.GetNotificationsEnabledAsync();
                     CloseToTrayToggle.IsOn = await App.SettingsService.GetCloseToTrayAsync();
                     StartupToggle.IsOn = Services.StartupRegistration.IsEnabled();
-                    PollMinutesNumberBox.Value = await App.SettingsService.GetAutoReceivePollMinutesAsync();
+                    // 分类栏和邮件页的导航栏一样宽
+                    CategoryColumn.Width = new GridLength((await App.SettingsService.GetPaneLayoutAsync()).NavWidth);
+                    // 收信间隔：常用的几档；以前存过别的分钟数就把它也列出来
+                    var pollMinutes = await App.SettingsService.GetAutoReceivePollMinutesAsync();
+                    PollMinutesComboBox.Items.Clear();
+                    foreach (var minutes in PollMinuteChoices.Append(pollMinutes).Distinct().Order())
+                        PollMinutesComboBox.Items.Add(new ComboBoxItem { Content = $"{minutes} 分钟", Tag = minutes });
+                    PollMinutesComboBox.SelectedItem = PollMinutesComboBox.Items.Cast<ComboBoxItem>().First(x => (int)x.Tag == pollMinutes);
                     McpToggle.IsOn = await App.SettingsService.GetMcpEnabledAsync();
                     NotificationErrorText.Text = App.NotificationRegistrationError ?? "";
                     NotificationErrorText.Visibility = string.IsNullOrEmpty(App.NotificationRegistrationError) ? Visibility.Collapsed : Visibility.Visible;
@@ -99,7 +128,7 @@ namespace KeeprawMail.Views
 
                 // 设置代理主机、端口和认证（认证只来自安全凭据存储）
                 ProxyHostTextBox.Text = proxy.Host;
-                ProxyPortNumberBox.Value = proxy.Port;
+                ProxyPortNumberBox.Value = proxy.Port > 0 ? proxy.Port : 7890;
                 var proxyAuth = await Services.AppServices.ProxyCredentials.GetGlobalAsync();
                 ProxyUsernameTextBox.Text = proxyAuth?.Username ?? "";
                 ProxyPasswordBox.Password = proxyAuth?.Password ?? "";
@@ -132,6 +161,9 @@ namespace KeeprawMail.Views
                 
                 // 手动添加到 ListView（Native AOT 兼容）
                 AccountsListView.Items.Clear();
+                AccountsEmptyState.Visibility = accounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                AccountsListView.Visibility = accounts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                AccountsCountText.Text = accounts.Count == 0 ? "还没有添加邮箱。" : $"已添加 {accounts.Count} 个邮箱。";
                 foreach (var account in accounts)
                 {
                     AccountsListView.Items.Add(account);
@@ -220,28 +252,20 @@ namespace KeeprawMail.Views
             }
         }
 
-        private async void SavePollInterval_Click(object sender, RoutedEventArgs e)
+        private static readonly int[] PollMinuteChoices = { 1, 2, 5, 10, 15, 30, 60 };
+
+        /// <summary>收信间隔：选了就保存，并让自动收信按新的间隔重新开始。</summary>
+        private async void PollMinutesComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_loadingGeneralSettings || PollMinutesComboBox.SelectedItem is not ComboBoxItem { Tag: int minutes }) return;
             try
             {
-                if (double.IsNaN(PollMinutesNumberBox.Value))
-                {
-                    await ShowErrorDialog("验证失败", "轮询间隔不能为空。");
-                    return;
-                }
-                if (PollMinutesNumberBox.Value % 1 != 0)
-                {
-                    await ShowErrorDialog("验证失败", "轮询间隔必须是整数分钟。");
-                    return;
-                }
-                var minutes = (int)PollMinutesNumberBox.Value;
                 await App.SettingsService.SaveAutoReceivePollMinutesAsync(minutes);
                 await App.MainViewModel.RestartAutoReceiveAsync();
-                await ShowSuccessDialog("保存成功", "不支持 IMAP IDLE 的服务器将按新的间隔轮询。");
             }
             catch (Exception ex)
             {
-                await ShowErrorDialog("轮询间隔保存失败", ex.Message);
+                await ShowErrorDialog("收信间隔保存失败", ex.Message);
             }
         }
 

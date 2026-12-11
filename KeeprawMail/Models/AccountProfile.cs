@@ -81,6 +81,12 @@ namespace KeeprawMail.Models
         /// <summary>是否密码 / 授权码账号。</summary>
         public bool IsPassword => !IsOAuth;
 
+        /// <summary>设置页账号那一行的头像：邮箱地址的第一个字符，大写。</summary>
+        public string AvatarInitial => Email.Length > 0 ? Email[..1].ToUpperInvariant() : "";
+
+        /// <summary>设置页账号那一行的说明：登录方式和代理。</summary>
+        public string AccountSummary => (IsOAuth ? "网页登录" : "密码 / 授权码登录") + " · " + ProxySummary;
+
         /// <summary>设置页账号卡片上的代理说明。</summary>
         public string ProxySummary => KeeprawMail.Core.Layout.ProxySummary.For(ProxyType, ProxyHost, ProxyPort);
 

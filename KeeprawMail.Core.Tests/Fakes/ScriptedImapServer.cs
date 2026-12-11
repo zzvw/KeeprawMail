@@ -39,6 +39,8 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
         public ulong HighestModSeq { get; set; } = 1;
         /// <summary>SPECIAL-USE 属性名（不含反斜杠），例如 Trash / Archive。</summary>
         public string? SpecialUse { get; set; }
+        /// <summary>只是一层目录，不能打开（LIST 返回 \Noselect）。</summary>
+        public bool NoSelect { get; set; }
         public List<Message> Messages { get; } = new();
     }
 
@@ -54,6 +56,8 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
     public bool Idle { get; set; } = true;
     /// <summary>OAuth 验证：参数为用户名和 access token；返回 false 时服务器拒绝 XOAUTH2。未设置时接受。</summary>
     public Func<string, string?, bool>? OAuthValidator { get; set; }
+    /// <summary>LOGIN 验证：参数为用户名和密码；返回 false 时服务器拒绝登录。未设置时接受。</summary>
+    public Func<string, string, bool>? LoginValidator { get; set; }
     /// <summary>XOAUTH2 尝试（用户名，Token；Token 只用于测试断言，不写入日志）。</summary>
     public ConcurrentQueue<(string User, string? Token)> OAuthAttempts { get; } = new();
     public int Port { get; }
@@ -199,7 +203,14 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                     if (upper.StartsWith("CAPABILITY"))
                         await WriteAsync(stream, $"* CAPABILITY {Capabilities}\r\n{tag} OK done\r\n");
                     else if (upper.StartsWith("LOGIN"))
-                        await WriteAsync(stream, $"{tag} OK [CAPABILITY {Capabilities}] logged in\r\n");
+                    {
+                        var user = ParseMailboxArg(rest[6..]);
+                        var pass = ParseMailboxArg(rest[(rest.LastIndexOf(' ') + 1)..]);
+                        if (LoginValidator == null || LoginValidator(user, pass))
+                            await WriteAsync(stream, $"{tag} OK [CAPABILITY {Capabilities}] logged in\r\n");
+                        else
+                            await WriteAsync(stream, $"{tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n");
+                    }
                     else if (upper.StartsWith("AUTHENTICATE XOAUTH2"))
                     {
                         var authParts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -544,27 +555,29 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
 
     private string HandleList(string rest)
     {
-        // LIST "" "pattern"（MailKit 也可能按 SPECIAL-USE 发送 RETURN (...) 扩展；测试只需要文件夹名和属性）
+        // LIST "reference" "pattern"：% 只匹配一层，* 匹配任意层（和真实服务器一样；MailKit 列文件夹时逐层发 %）。
         var args = Regex.Matches(rest, "\"((?:[^\"\\\\]|\\\\.)*)\"|(\\S+)").Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).ToList();
-        var pattern = args.Count >= 3 ? Unescape(args[2]) : "*";
+        var pattern = args.Count >= 3 ? ImapUtf7.Decode(Unescape(args[1]) + Unescape(args[2])) : "*";
         var sb = new StringBuilder();
         if (pattern.Length == 0) return "* LIST (\\Noselect) \"/\" \"\"\r\n";
+        var regex = new Regex("^" + string.Concat(pattern.Select(ch => ch == '*' ? ".*" : ch == '%' ? "[^/]*" : Regex.Escape(ch.ToString()))) + "$");
         lock (_gate)
         {
-            foreach (var pair in Mailboxes)
+            // 只作为上级路径存在、自己不是邮箱的名字（如 "[Gmail]"、"其他文件夹"）也要列出来，带 \Noselect
+            var names = new SortedSet<string>(Mailboxes.Keys, StringComparer.Ordinal);
+            foreach (var key in Mailboxes.Keys)
+                for (var i = key.IndexOf('/'); i > 0; i = key.IndexOf('/', i + 1))
+                    names.Add(key[..i]);
+            if (pattern.Equals("INBOX", StringComparison.OrdinalIgnoreCase)) names.Add("INBOX");
+            foreach (var name in names)
             {
-                var name = pair.Key;
-                if (pattern == "*" || pattern == "%" || name.Equals(pattern, StringComparison.Ordinal) || (pattern.Equals("INBOX", StringComparison.OrdinalIgnoreCase) && name == "INBOX"))
-                {
-                    var attrs = pair.Value.SpecialUse is { Length: > 0 } s ? "\\" + s + " \\HasNoChildren" : "\\HasNoChildren";
-                    sb.Append($"* LIST ({attrs}) \"/\" {Quote(name)}\r\n");
-                }
+                if (!regex.IsMatch(name)) continue;
+                var attrs = new List<string>();
+                if (!Mailboxes.TryGetValue(name, out var mb) || mb.NoSelect) attrs.Add("\\Noselect");
+                if (mb?.SpecialUse is { Length: > 0 } special) attrs.Add("\\" + special);
+                attrs.Add(names.Any(k => k.StartsWith(name + "/", StringComparison.Ordinal)) ? "\\HasChildren" : "\\HasNoChildren");
+                sb.Append($"* LIST ({string.Join(' ', attrs)}) \"/\" {Quote(ImapUtf7.Encode(name))}\r\n");
             }
-            if (pattern.Equals("INBOX", StringComparison.OrdinalIgnoreCase) && !Mailboxes.ContainsKey("INBOX"))
-                sb.Append("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");
-            // 父文件夹（如 "[Gmail]"）
-            if (!Mailboxes.ContainsKey(pattern) && Mailboxes.Keys.Any(k => k.StartsWith(pattern + "/", StringComparison.Ordinal)))
-                sb.Append($"* LIST (\\Noselect \\HasChildren) \"/\" {Quote(pattern)}\r\n");
         }
         return sb.ToString();
     }
@@ -582,10 +595,10 @@ public sealed partial class ScriptedImapServer : IAsyncDisposable
                 sb.Append(s[end]);
                 end++;
             }
-            return sb.ToString();
+            return ImapUtf7.Decode(sb.ToString());
         }
         var sp = s.IndexOf(' ');
-        return sp < 0 ? s : s[..sp];
+        return ImapUtf7.Decode(sp < 0 ? s : s[..sp]);
     }
 
     private static string Unescape(string s) => s.Replace("\\\"", "\"").Replace("\\\\", "\\");
@@ -964,5 +977,44 @@ internal static class FormatOptionsExtensions
     {
         o.NewLineFormat = NewLineFormat.Dos;
         return o;
+    }
+}
+
+/// <summary>IMAP 邮箱名的 modified UTF-7（RFC 3501 5.1.3）：真实服务器在 LIST / SELECT 里用它传非 ASCII 文件夹名。</summary>
+internal static class ImapUtf7
+{
+    public static string Encode(string s)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < s.Length;)
+        {
+            if (s[i] is >= (char)0x20 and <= (char)0x7E)
+            {
+                sb.Append(s[i] == '&' ? "&-" : s[i].ToString());
+                i++;
+                continue;
+            }
+            var start = i;
+            while (i < s.Length && s[i] is not (>= (char)0x20 and <= (char)0x7E)) i++;
+            var b64 = Convert.ToBase64String(Encoding.BigEndianUnicode.GetBytes(s[start..i])).TrimEnd('=').Replace('/', ',');
+            sb.Append('&').Append(b64).Append('-');
+        }
+        return sb.ToString();
+    }
+
+    public static string Decode(string s)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] != '&') { sb.Append(s[i]); continue; }
+            var end = s.IndexOf('-', i);
+            if (end == i + 1) { sb.Append('&'); i = end; continue; }
+            var b64 = s[(i + 1)..end].Replace(',', '/');
+            b64 += new string('=', (4 - b64.Length % 4) % 4);
+            sb.Append(Encoding.BigEndianUnicode.GetString(Convert.FromBase64String(b64)));
+            i = end;
+        }
+        return sb.ToString();
     }
 }

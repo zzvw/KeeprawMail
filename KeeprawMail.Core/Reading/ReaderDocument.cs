@@ -115,11 +115,10 @@ public static partial class ReaderDocument
                 ? $"    <div class='color-toggle'><a href='{OriginalColorsPrefix}{actionToken}'>按原样显示</a></div>\n"
                 : $"    <div class='color-toggle'><a href='{DarkColorsPrefix}{actionToken}'>改回深色显示</a></div>\n";
 
-        var avatarColor = Layout.SenderAvatar.Colors[Layout.SenderAvatar.ColorIndex(senderName, senderAddress)];
         return Page($@"
     <h1>{Encode(subject)}</h1>
     <div class='header'>
-        <div class='avatar' style='background:{avatarColor}'>{Encode(Layout.SenderAvatar.Initial(senderName, senderAddress))}</div>
+        <div class='avatar'>{Encode(Layout.SenderAvatar.Initial(senderName, senderAddress))}</div>
         <div class='who'>
             <div class='from'><b>{Encode(senderName)}</b> <span>&lt;{Encode(senderAddress)}&gt;</span></div>
             <div class='date'>{Encode(dateText)}</div>
@@ -192,16 +191,17 @@ public static partial class ReaderDocument
         <p class='hint'>点击“重试”会重新从服务器下载正文。</p>
     </div>", ContentSecurityPolicy, dark);
 
+    // 颜色、字体、圆角取自界面主题（Assets/Keepraw，design-v1.1.0）：页面底色是卡片色，链接跟正文同色加下划线。
     private const string LightColors =
-        "--bg:#ffffff; --fg:#1b1b1b; --muted:#5f5f5f; --line:#e5e5e5; --card:#f5f5f5; --link:#005fb8; " +
-        "--note-bg:#fff4ce; --note-line:#f0d98c; --note-fg:#3d3000; --err-bg:#fde7e9; --err-line:#f1bbbc; --err-fg:#8e1a1f;";
+        "--bg:#ffffff; --fg:#20231f; --muted:#5c5f5a; --line:#e1e3e7; --card:#f3f4f6; --chip:#e7e9ec; --border:#d3d6da; " +
+        "--note-bg:#fdf3e7; --note-fg:#6b3204; --err-bg:#fdecec; --err-fg:#7f1414;";
 
     private const string DarkColors =
-        "color-scheme:dark; --bg:#202020; --fg:#ffffff; --muted:#c5c5c5; --line:#3a3a3a; --card:#2d2d2d; --link:#60cdff; " +
-        "--note-bg:#433519; --note-line:#5c4a1f; --note-fg:#ffe9a8; --err-bg:#442726; --err-line:#6b3433; --err-fg:#ffb3b0;";
+        "color-scheme:dark; --bg:#20231f; --fg:#ecebe4; --muted:#a3a59f; --line:#2a2d28; --card:#171916; --chip:#282b26; --border:#343732; " +
+        "--note-bg:#2d2011; --note-fg:#fbd38d; --err-bg:#311616; --err-fg:#fca5a5;";
 
     /// <summary>
-    /// 深色下的 HTML 正文：先给正文一块浅色底（反色后正好等于页面底色 #202020），再整体反色并把色相转回来，
+    /// 深色下的 HTML 正文：先给正文一块浅色底（反色后约等于页面底色 #20231f），再整体反色并把色相转回来，
     /// 于是白底黑字变成深底浅字、彩色大致保持原来的色相；图片和视频再反一次，保持原色。全部是 CSS，阅读页不需要脚本。
     /// </summary>
     private const string InvertFilter = "invert(1) hue-rotate(180deg)";
@@ -215,33 +215,34 @@ public static partial class ReaderDocument
     <meta name='referrer' content='no-referrer' />
     <style>
         :root {{ {(dark ? DarkColors : LightColors)} }}
-        body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif; margin: 0; padding: 20px 28px 28px; background: var(--bg); color: var(--fg); overflow-wrap: break-word; }}
-        h1 {{ font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0 0 14px; }}
-        .header {{ display: flex; align-items: center; gap: 12px; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }}
-        .avatar {{ flex: none; width: 40px; height: 40px; border-radius: 50%; color: #fff; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center; }}
-        .who {{ min-width: 0; font-size: 14px; }}
+        body {{ font-family: Inter, MiSans, 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; font-size: 14px; line-height: 1.6; margin: 0; padding: 24px 32px 32px; background: var(--bg); color: var(--fg); overflow-wrap: break-word; }}
+        h1 {{ font-size: 24px; font-weight: 600; line-height: 1.3; margin: 0 0 16px; }}
+        .header {{ display: flex; align-items: center; gap: 12px; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }}
+        .avatar {{ flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--chip); color: var(--fg); font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; }}
+        .who {{ min-width: 0; font-size: 14px; line-height: 1.4; }}
         .from span, .date {{ color: var(--muted); }}
         .date {{ font-size: 12px; margin-top: 2px; }}
-        a {{ color: var(--link); }}
+        a {{ color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }}
         .email-content img {{ max-width: 100%; height: auto; }}
         .email-content table {{ max-width: 100%; }}
-        .email-content.inverted {{ background: #dfdfdf; color: #1b1b1b; filter: {InvertFilter}; }}
+        .email-content.inverted {{ background: #dbdeda; color: #1a1c19; filter: {InvertFilter}; }}
         .email-content.inverted img, .email-content.inverted video, .email-content.inverted picture {{ filter: {InvertFilter}; }}
         .email-content.inverted picture img {{ filter: none; }}
-        .email-content.original {{ background: #ffffff; color: #1b1b1b; color-scheme: light; padding: 16px; border-radius: 8px; }}
-        .email-content.inverted a, .email-content.original a {{ color: #005fb8; }}
+        .email-content.original {{ background: #ffffff; color: #20231f; color-scheme: light; padding: 16px; border-radius: 8px; }}
+        .email-content.inverted a, .email-content.original a {{ color: #20231f; }}
         pre.plain {{ white-space: pre-wrap; font-family: inherit; margin: 0; }}
         .color-toggle {{ text-align: right; font-size: 12px; margin: -6px 0 10px; }}
-        .note {{ border: 1px solid var(--note-line); background: var(--note-bg); color: var(--note-fg); padding: 10px 12px; margin-bottom: 16px; border-radius: 6px; font-size: 13px; }}
+        .note {{ background: var(--note-bg); color: var(--note-fg); padding: 12px 16px; margin-bottom: 16px; border-radius: 8px; font-size: 13px; }}
+        .note a {{ color: var(--note-fg); font-weight: 600; }}
         .note a {{ margin-left: 10px; }}
-        .error {{ border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err-fg); padding: 12px 16px; border-radius: 6px; }}
-        .error .hint {{ color: var(--muted); font-size: 13px; }}
-        .attachments {{ border-top: 1px solid var(--line); margin-top: 24px; padding-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }}
+        .error {{ background: var(--err-bg); color: var(--err-fg); padding: 12px 16px; border-radius: 8px; }}
+        .error .hint {{ font-size: 13px; }}
+        .attachments {{ border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }}
         .attachments .title {{ flex-basis: 100%; color: var(--muted); }}
-        .attachment {{ display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }}
+        .attachment {{ display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; }}
         .attachment .name {{ font-weight: 600; overflow: hidden; text-overflow: ellipsis; }}
         .attachment .size {{ color: var(--muted); white-space: nowrap; }}
-        .attachment a {{ white-space: nowrap; text-decoration: none; }}
+        .attachment a {{ white-space: nowrap; font-weight: 600; }}
     </style>
 </head>
 <body>

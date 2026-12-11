@@ -17,14 +17,39 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- 导航栏（展开）：写邮件、同步、账号和文件夹、添加账号、设置 -->
-        <Grid x:Name="NavExpandedPanel" Grid.Column="0" Padding="8,4,0,8" RowSpacing="8">
+        <!-- 导航栏（展开）：最上面是标志（这一行也是拖动窗口的区域），然后写邮件、同步、账号和文件夹、添加账号、设置 -->
+        <Grid x:Name="NavExpandedPanel" Grid.Column="0" Padding="8,0,0,8">
             <Grid.RowDefinitions>
+                <RowDefinition Height="40"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Grid ColumnSpacing="6">
+            <Grid ColumnSpacing="{StaticResource KrSpace2}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="NavToggleButton"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        ToolTipService.ToolTip="折叠 / 展开导航栏"
+                        Click="NavToggleButton_Click">
+                    <FontIcon Glyph="&#xE700;" FontSize="{StaticResource KrBodyFontSize}"/>
+                </Button>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                    <Image x:Name="NavLogo" Height="{StaticResource KrSpace6}" Width="77" AutomationProperties.Name="Keepraw"/>
+                    <TextBlock Text="Mail" Style="{StaticResource KrLabelStyle}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Button x:Name="ListToggleButton"
+                        Grid.Column="2"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        ToolTipService.ToolTip="隐藏 / 显示邮件列表（隐藏后阅读区占满）"
+                        Click="ListToggleButton_Click">
+                    <FontIcon Glyph="&#xE89F;" FontSize="{StaticResource KrBodyFontSize}"/>
+                </Button>
+            </Grid>
+            <Grid Grid.Row="1" ColumnSpacing="6" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -46,7 +71,7 @@
                 </Button>
             </Grid>
 
-            <ListView x:Name="FolderListView" Grid.Row="1" ItemsSource="{x:Bind ViewModel.FolderItems, Mode=OneWay}" SelectionChanged="FolderListView_SelectionChanged">
+            <ListView x:Name="FolderListView" Grid.Row="2" ItemsSource="{x:Bind ViewModel.FolderItems, Mode=OneWay}" SelectionChanged="FolderListView_SelectionChanged">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                         <Setter Property="MinHeight" Value="0"/>
@@ -84,7 +109,7 @@
                 </ListView.ItemTemplate>
             </ListView>
 
-            <StackPanel Grid.Row="2" Spacing="2">
+            <StackPanel Grid.Row="3" Spacing="2">
                 <Button Style="{StaticResource NavFooterButtonStyle}" Click="AddAccountButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <FontIcon Glyph="&#xE8FA;" FontSize="{StaticResource KrBodyFontSize}"/>
@@ -102,7 +127,12 @@
 
         <!-- 导航栏（折叠）：只剩一列图标 -->
         <Grid x:Name="NavCompactPanel" Grid.Column="0" Visibility="Collapsed" Padding="4,4,4,8">
-            <StackPanel Spacing="4" VerticalAlignment="Top">
+            <StackPanel Spacing="4" VerticalAlignment="Top" HorizontalAlignment="Center">
+                <Button x:Name="NavToggleCompactButton"
+                        Style="{StaticResource TitleBarButtonStyle}" Height="{StaticResource KrSpace8}"
+                        ToolTipService.ToolTip="折叠 / 展开导航栏" Click="NavToggleButton_Click">
+                    <FontIcon Glyph="&#xE700;" FontSize="{StaticResource KrBodyFontSize}"/>
+                </Button>
                 <Button Style="{StaticResource KrPrimaryButtonStyle}" Width="{StaticResource KrSpace10}" Height="{StaticResource KrControlHeight}" Padding="0"
                         ToolTipService.ToolTip="写邮件" Click="NewMailButton_Click">
                     <FontIcon Glyph="&#xE70F;" FontSize="{StaticResource KrBodyFontSize}"/>
@@ -110,6 +140,10 @@
                 <Button Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="同步所有账号" Command="{x:Bind ViewModel.RefreshCommand}">
                     <FontIcon Glyph="&#xE72C;" FontSize="{StaticResource KrBodyFontSize}"/>
+                </Button>
+                <Button Style="{StaticResource TitleBarButtonStyle}"
+                        ToolTipService.ToolTip="隐藏 / 显示邮件列表（隐藏后阅读区占满）" Click="ListToggleButton_Click">
+                    <FontIcon Glyph="&#xE89F;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
             </StackPanel>
             <StackPanel Spacing="4" VerticalAlignment="Bottom">
@@ -127,11 +161,11 @@
         <controls:ColumnSplitter x:Name="NavSplitter" Grid.Column="1"
                                  Dragged="NavSplitter_Dragged" DragCompleted="Splitter_DragCompleted"/>
 
-        <!-- 内容区：一张压在窗口背景上的卡片，里面是操作栏、邮件列表、阅读区和状态栏 -->
+        <!-- 内容区：从窗口顶到底的一整块白底，里面是邮件列表、阅读区和状态栏；左边一条线和导航栏分开 -->
         <Border Grid.Column="2"
                 Background="{ThemeResource KrSurfaceElevatedBrush}"
                 BorderBrush="{ThemeResource KrBorderBrush}"
-                BorderThickness="1,1,0,0">
+                BorderThickness="1,0,0,0">
         <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -151,6 +185,56 @@
 
             <!-- Mail List - ItemsSource set in Code-behind -->
             <Grid x:Name="ListPane" Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="40"/>   <!-- 搜索框：和左边的标志、右边的标签在同一行 -->
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 按 Enter 提交搜索；清空回到当前文件夹的普通列表。只搜索本机已同步的邮件。右端选搜索范围。 -->
+                <Border x:Name="SearchHost"
+                        Margin="8,0,8,0"
+                        Height="{StaticResource KrSpace8}"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource KrSurfaceInputBrush}"
+                        BorderBrush="{ThemeResource KrControlBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource KrRadiusSm}">
+                    <Border.Resources>
+                        <ResourceDictionary Source="ms-appx:///Styles/FlushInput.xaml"/>
+                    </Border.Resources>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE721;" FontSize="{StaticResource KrLabelFontSize}" Margin="10,0,0,0"
+                                  Foreground="{ThemeResource KrTextSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="SearchBox"
+                                 Grid.Column="1"
+                                 VerticalAlignment="Center"
+                                 Padding="8,4,6,4"
+                                 FontSize="{StaticResource KrLabelFontSize}"
+                                 PlaceholderText="搜索邮件（Ctrl+E）"
+                                 ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人、收件人、抄送、完整正文和附件文件名，输完按 Enter。&#x0a;可用 in:文件夹 指定文件夹，也可按 UID 或 Message-ID 精确查找。"
+                                 Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 KeyDown="SearchBox_KeyDown"/>
+                        <Border Grid.Column="2" Width="1" Margin="0,8,0,8" Background="{ThemeResource KrBorderBrush}"/>
+                        <ComboBox x:Name="SearchScopeBox"
+                                  Grid.Column="3"
+                                  VerticalAlignment="Center"
+                                  FontSize="{StaticResource KrCaptionFontSize}"
+                                  Foreground="{ThemeResource KrTextSecondaryBrush}"
+                                  ToolTipService.ToolTip="搜索范围"
+                                  SelectionChanged="SearchScopeBox_SelectionChanged">
+                            <ComboBoxItem Content="当前文件夹"/>
+                            <ComboBoxItem Content="全部文件夹"/>
+                        </ComboBox>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- 搜索结果说明 -->
                     <RowDefinition Height="*"/>    <!-- 列表 / 空状态 -->
@@ -184,17 +268,27 @@
                                      Command="{x:Bind ViewModel.ClearSearchCommand}"/>
                 </Grid>
 
-                <!-- 筛选：在当前文件夹里只看未读 / 星标 / 有附件；搜索时隐藏 -->
-                <SelectorBar Grid.Row="0"
-                             x:Name="ListFilterBar"
-                             Margin="4,2,0,0"
-                             Visibility="{x:Bind ViewModel.ListFilterVisibility, Mode=OneWay}"
-                             SelectionChanged="ListFilterBar_SelectionChanged">
-                    <SelectorBarItem Text="全部" Tag="All" IsSelected="True"/>
-                    <SelectorBarItem Text="未读" Tag="Unread"/>
-                    <SelectorBarItem Text="星标" Tag="Starred"/>
-                    <SelectorBarItem Text="有附件" Tag="HasAttachment"/>
-                </SelectorBar>
+                <!-- 筛选：在当前文件夹里只看未读 / 星标 / 有附件，四格等宽铺满列表这一栏；搜索时隐藏 -->
+                <Grid Grid.Row="0"
+                      x:Name="ListFilterBar"
+                      Padding="8,0,8,0"
+                      BorderBrush="{ThemeResource KrDividerBrush}"
+                      BorderThickness="0,0,0,1"
+                      Visibility="{x:Bind ViewModel.ListFilterVisibility, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="全部" Tag="All" Style="{StaticResource SegmentButtonStyle}" Click="ListFilter_Click"/>
+                    <Button Grid.Column="1" Content="未读" Tag="Unread" Style="{StaticResource SegmentButtonStyle}" Opacity="0.65" Click="ListFilter_Click"/>
+                    <Button Grid.Column="2" Content="星标" Tag="Starred" Style="{StaticResource SegmentButtonStyle}" Opacity="0.65" Click="ListFilter_Click"/>
+                    <Button Grid.Column="3" Content="有附件" Tag="HasAttachment" Style="{StaticResource SegmentButtonStyle}" Opacity="0.65" Click="ListFilter_Click"/>
+                    <!-- 选中那一格下面的横线 -->
+                    <Border x:Name="ListFilterIndicator" Grid.Column="0" Height="2" VerticalAlignment="Bottom"
+                            Background="{ThemeResource KrOnSurfaceBrush}"/>
+                </Grid>
 
                 <ListView Grid.Row="1"
                           x:Name="EmailListView"
@@ -391,71 +485,127 @@
             </Grid>
 
             <!-- 列表和阅读区之间的分隔条：中间一条细线，左右各留几像素方便拖动 -->
+            </Grid>
+
             <controls:ColumnSplitter x:Name="ListSplitter" Grid.Column="1"
                                      ShowLine="True"
                                      Dragged="ListSplitter_Dragged" DragCompleted="Splitter_DragCompleted"/>
 
-            <!-- E. Reading Pane with TabView -->
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                        <!-- 操作栏：对选中的邮件做操作。回复类带文字，其余只留图标，鼠标停上去显示名称 -->
-                <CommandBar Grid.Row="0" DefaultLabelPosition="Right" Background="Transparent" IsOpen="False"
-                            OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Margin="4,2,4,0">
-                    <AppBarButton Label="回复" Click="ReplyButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE97A;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="全部回复" Click="ReplyAllButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE8C2;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="转发" Click="ForwardButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE89C;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarSeparator/>
-                    <AppBarButton Label="归档" LabelPosition="Collapsed" ToolTipService.ToolTip="归档" Click="ArchiveButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE7B8;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="删除" LabelPosition="Collapsed" ToolTipService.ToolTip="删除" Click="DeleteButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="移动" LabelPosition="Collapsed" ToolTipService.ToolTip="移动" Click="MoveButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE8DE;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarSeparator/>
-                    <AppBarButton Label="标为已读" LabelPosition="Collapsed" ToolTipService.ToolTip="标为已读" Click="MarkReadButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE8C3;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="标为未读" LabelPosition="Collapsed" ToolTipService.ToolTip="标为未读" Click="MarkUnreadButton_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE715;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton Label="导出 .eml" LabelPosition="Collapsed" ToolTipService.ToolTip="导出 .eml" Click="ExportMessage_Click">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE74E;"/></AppBarButton.Icon>
-                    </AppBarButton>
-                </CommandBar>
+            <!-- E. 阅读区：最上面一行是标签和窗口的最小化 / 最大化 / 关闭按钮，标签下面是操作栏，再下面是邮件或写邮件 -->
+            <Grid x:Name="ReaderPane" Grid.Column="2">
+                <Grid.Resources>
+                    <!-- 邮件标签页里的内容容器：白底；顶上让出操作栏（ReaderCommandBar）的高度 -->
+                    <Style x:Key="ReaderTabHostStyle" TargetType="Grid">
+                        <Setter Property="Padding" Value="0,40,0,0"/>
+                        <Setter Property="Background" Value="{ThemeResource KrSurfaceElevatedBrush}"/>
+                        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalAlignment" Value="Stretch"/>
+                    </Style>
+                </Grid.Resources>
 
                 <!-- Placeholder when no tabs open -->
-                <TextBlock x:Name="PlaceholderText"
-                           Grid.Row="1"
-                           Text="选择一封邮件开始阅读"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Foreground="{ThemeResource KrTextSecondaryBrush}"
-                           Visibility="Visible"/>
+                <StackPanel x:Name="ReaderEmptyState"
+                            Spacing="{StaticResource KrSpace2}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE715;" FontSize="32" Foreground="{ThemeResource KrTextSecondaryBrush}" Margin="0,0,0,4"/>
+                    <TextBlock Text="还没有打开邮件" Style="{StaticResource KrCardTitleStyle}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="在左边的列表里点一封邮件，就会在这里打开。" Style="{StaticResource KrCaptionStyle}" HorizontalAlignment="Center"/>
+                </StackPanel>
 
-                <!-- TabView for multiple emails -->
+                <!-- 标签：每封打开的邮件、每封在写的邮件各一个。“+”新写一封。
+                     标签右边固定留一段空白（TabStripDragRegion）：窗口按钮压在它上面，剩下的部分用来拖动窗口，标签再多也不会占掉。 -->
                 <TabView x:Name="EmailTabView"
-                         Grid.Row="1"
                          Visibility="Collapsed"
                          VerticalAlignment="Stretch"
                          HorizontalAlignment="Stretch"
                          TabWidthMode="SizeToContent"
                          CanDragTabs="True"
                          CanReorderTabs="True"
+                         AddTabButtonClick="EmailTabView_AddTabButtonClick"
                          TabCloseRequested="EmailTabView_TabCloseRequested">
+                    <TabView.Resources>
+                        <ResourceDictionary>
+                            <ResourceDictionary.ThemeDictionaries>
+                                <ResourceDictionary x:Key="Light">
+                                    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent"/>
+                                    <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="KrSurfaceSecondaryBrush"/>
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="Dark">
+                                    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent"/>
+                                    <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="KrSurfaceSecondaryBrush"/>
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="HighContrast">
+                                    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent"/>
+                                </ResourceDictionary>
+                            </ResourceDictionary.ThemeDictionaries>
+                        </ResourceDictionary>
+                    </TabView.Resources>
+                    <TabView.TabStripFooter>
+                        <!-- 高 40：把标签这一行撑到和左边标志、搜索框那一行一样高 -->
+                        <Border x:Name="TabStripDragRegion" MinWidth="200" Height="40" HorizontalAlignment="Stretch"/>
+                    </TabView.TabStripFooter>
                 </TabView>
+
+                <!-- 操作栏：压在标签下面、邮件上面（邮件标签页的内容在顶上给它留了这一行）。
+                     回复类带文字靠左；归档、删除、移动、已读 / 未读只留图标靠右，鼠标停上去显示名称；其余收进“…”。 -->
+                <Grid x:Name="ReaderCommandBar"
+                      Visibility="Collapsed"
+                      VerticalAlignment="Top"
+                      Margin="0,40,0,0"
+                      Height="40"
+                      Padding="12,0,12,0"
+                      Background="{ThemeResource KrSurfaceElevatedBrush}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace1}" VerticalAlignment="Center">
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Click="ReplyButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE97A;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="回复"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Click="ReplyAllButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8C2;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="全部回复"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Click="ForwardButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE89C;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="转发"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="{StaticResource KrSpace1}" VerticalAlignment="Center">
+                        <Button Style="{StaticResource ToolbarIconButtonStyle}" ToolTipService.ToolTip="归档" AutomationProperties.Name="归档" Click="ArchiveButton_Click">
+                            <FontIcon Glyph="&#xE7B8;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarIconButtonStyle}" ToolTipService.ToolTip="删除" AutomationProperties.Name="删除" Click="DeleteButton_Click">
+                            <FontIcon Glyph="&#xE74D;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarIconButtonStyle}" ToolTipService.ToolTip="移动到别的文件夹" AutomationProperties.Name="移动" Click="MoveButton_Click">
+                            <FontIcon Glyph="&#xE8DE;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarIconButtonStyle}" ToolTipService.ToolTip="标为已读 / 未读" AutomationProperties.Name="标为已读或未读" Click="ToggleReadButton_Click">
+                            <FontIcon Glyph="&#xE8C3;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        </Button>
+                        <Button Style="{StaticResource ToolbarIconButtonStyle}" ToolTipService.ToolTip="更多" AutomationProperties.Name="更多">
+                            <FontIcon Glyph="&#xE712;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="标为已读" Click="MarkReadButton_Click"/>
+                                    <MenuFlyoutItem Text="标为未读" Click="MarkUnreadButton_Click"/>
+                                    <MenuFlyoutItem Text="导出 .eml" Click="ExportMessage_Click"/>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
             <!-- 插件侧边面板：只渲染主程序校验过的原生块，不支持 HTML/CSS/JS。 -->
@@ -465,7 +615,8 @@
                     Visibility="Collapsed"
                     BorderBrush="{ThemeResource KrDividerBrush}"
                     BorderThickness="1,0,0,0">
-                <Grid>
+                <!-- 顶上让出窗口按钮的高度 -->
+                <Grid Margin="0,32,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>

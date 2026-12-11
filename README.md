@@ -4,7 +4,7 @@ KeeprawMail 是一个本地优先的 Windows 原生邮件客户端。界面使�
 
 ## 当前能做什么
 
-- **账号**：Gmail（OAuth）、Outlook / Hotmail / Microsoft 365（OAuth）、QQ / 163 等授权码邮箱，以及任意 IMAP/SMTP。没有自己的账号体系，不上传任何数据。
+- **账号**：Gmail（应用专用密码，或 OAuth）、Outlook / Hotmail / Microsoft 365（OAuth）、QQ / 163 等授权码邮箱，以及任意 IMAP/SMTP。没有自己的账号体系，不上传任何数据。
 - **本地完整邮件**：同步邮件头后，后台把完整原始邮件下载成标准 `.eml`；正文、附件都从本机 `.eml` 读取，断网也能看。每个账号可设置下载全部、只下载最近 N 天，或大邮件先只下邮件头。
 - **全文搜索**：搜索完整正文、主题、发件人、收件人、抄送和附件名，中文按子串匹配；搜索不联网。见 [docs/SearchDesign.md](docs/SearchDesign.md)。
 - **文件夹与统一收件箱**：统一收件箱加各账号的文件夹导航；自动收信（IMAP IDLE，不支持时轮询）和 Windows 通知。
@@ -55,7 +55,7 @@ dotnet publish KeeprawMail/KeeprawMail.csproj -c Release -r win-x64 -p:Platform=
 
 ## OAuth Client ID
 
-Gmail 和 Microsoft 登录都需要你自己创建 OAuth Client ID；仓库不内置任何 Client ID 或 Secret。
+Gmail 默认用 Google 的“应用专用密码”添加，添加账号页面里有三步说明，不需要 Client ID。想用“使用 Google 登录”或添加 Microsoft 账号时，才需要你自己创建 OAuth Client ID；仓库不内置任何 Client ID 或 Secret。没有配置 Client ID 时，添加账号页面不显示“使用 Google 登录”。
 
 Gmail 的配置方法和“测试用户 / 7 天 Refresh Token / 应用被阻止”等限制见 [docs/HowToGetGmailClientId.md](docs/HowToGetGmailClientId.md)。Microsoft / Outlook / Microsoft 365 的配置方法见 [docs/HowToGetMicrosoftClientId.md](docs/HowToGetMicrosoftClientId.md)。推荐把凭据放在 `%LOCALAPPDATA%\KeeprawMail\oauth.credentials.json`，不要提交到仓库。
 

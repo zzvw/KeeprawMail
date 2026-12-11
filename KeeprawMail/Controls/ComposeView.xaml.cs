@@ -59,7 +59,8 @@ namespace KeeprawMail.Controls
             SubjectBox.Text = form.Subject;
             _attachments = form.Attachments;
             _knownAddresses = knownAddresses;
-            if (form.Cc.Length > 0 || form.Bcc.Length > 0) ShowCcRows();
+            if (form.Cc.Length > 0) ShowCcRow();
+            if (form.Bcc.Length > 0) ShowBccRow();
             RenderAttachments();
             _loading = false;
 
@@ -129,12 +130,29 @@ namespace KeeprawMail.Controls
 
         private void DiscardButton_Click(object sender, RoutedEventArgs e) => DiscardRequested?.Invoke(this, EventArgs.Empty);
 
-        private void ShowCcButton_Click(object sender, RoutedEventArgs e) => ShowCcRows();
-
-        private void ShowCcRows()
+        private void ShowCcButton_Click(object sender, RoutedEventArgs e)
         {
-            CcLabel.Visibility = CcBox.Visibility = BccLabel.Visibility = BccBox.Visibility = Visibility.Visible;
+            ShowCcRow();
+            CcBox.Focus(FocusState.Programmatic);
+        }
+
+        private void ShowBccButton_Click(object sender, RoutedEventArgs e)
+        {
+            ShowBccRow();
+            BccBox.Focus(FocusState.Programmatic);
+        }
+
+        /// <summary>抄送、密送两行默认不显示：点收件人那一行右边的“抄送”“密送”，或者草稿里本来就填了，才显示。</summary>
+        private void ShowCcRow()
+        {
+            CcRow.Visibility = Visibility.Visible;
             ShowCcButton.Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowBccRow()
+        {
+            BccRow.Visibility = Visibility.Visible;
+            ShowBccButton.Visibility = Visibility.Collapsed;
         }
 
         private void AddressBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
