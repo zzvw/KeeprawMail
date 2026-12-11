@@ -112,7 +112,7 @@ namespace KeeprawMail.Views
 
                 // 设置代理主机、端口和认证（认证只来自安全凭据存储）
                 ProxyHostTextBox.Text = proxy.Host;
-                ProxyPortNumberBox.Value = proxy.Port;
+                ProxyPortNumberBox.Value = proxy.Port > 0 ? proxy.Port : 7890;
                 var proxyAuth = await Services.AppServices.ProxyCredentials.GetGlobalAsync();
                 ProxyUsernameTextBox.Text = proxyAuth?.Username ?? "";
                 ProxyPasswordBox.Password = proxyAuth?.Password ?? "";

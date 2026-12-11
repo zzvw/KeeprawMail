@@ -965,7 +965,18 @@ namespace KeeprawMail.Views
             }
         }
 
-        private List<EmailMessage> SelectedEmails() => EmailListView.SelectedItems.Cast<EmailMessage>().ToList();
+        /// <summary>
+        /// 阅读区上方的按钮操作哪些邮件：列表里多选时是选中的那些；否则是当前标签里打开的那一封
+        /// （列表刷新后选中状态可能丢失，但邮件还开着，按钮必须仍然对它生效）。
+        /// </summary>
+        private List<EmailMessage> SelectedEmails()
+        {
+            var selected = EmailListView.SelectedItems.Cast<EmailMessage>().ToList();
+            if (selected.Count > 1) return selected;
+            if (EmailTabView.SelectedItem is TabViewItem { Tag: string id } && ViewModel.Emails.FirstOrDefault(x => x.Id == id) is { } open)
+                return new List<EmailMessage> { open };
+            return selected;
+        }
 
         private async void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
@@ -1056,7 +1067,7 @@ namespace KeeprawMail.Views
 
         private async System.Threading.Tasks.Task StartReplyAsync(bool replyAll)
         {
-            if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
+            if (SelectedEmails().FirstOrDefault() is { } email && ViewModel.SelectedAccount != null)
             {
                 var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
                 if (!ensure.Success)
@@ -1077,7 +1088,7 @@ namespace KeeprawMail.Views
 
         private async void ForwardButton_Click(object sender, RoutedEventArgs e)
         {
-            if (EmailListView.SelectedItem is EmailMessage email && ViewModel.SelectedAccount != null)
+            if (SelectedEmails().FirstOrDefault() is { } email && ViewModel.SelectedAccount != null)
             {
                 var ensure = await ViewModel.EnsureBodyAvailableAsync(email, System.Threading.CancellationToken.None);
                 if (!ensure.Success)

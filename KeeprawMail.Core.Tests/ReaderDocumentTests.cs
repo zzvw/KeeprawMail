@@ -323,7 +323,7 @@ public class ReaderDocumentTests : IDisposable
         Assert.Contains("color-scheme:dark", html);
         Assert.Contains("--bg:#20231f", html);
         Assert.Contains("<div class='email-content inverted'>", html);
-        Assert.Contains(".email-content.inverted { background: #dde0dc; color: #1a1c19; filter: invert(1) hue-rotate(180deg); }", html);
+        Assert.Contains(".email-content.inverted { background: #dbdeda; color: #1a1c19; filter: invert(1) hue-rotate(180deg); }", html);
         Assert.Contains(".email-content.inverted img, .email-content.inverted video, .email-content.inverted picture { filter: invert(1) hue-rotate(180deg); }", html);
         Assert.Contains("<a href='keepraw-colors-original:TOKEN'>按原样显示</a>", html);
         Assert.DoesNotContain("keepraw-colors-dark:", html);

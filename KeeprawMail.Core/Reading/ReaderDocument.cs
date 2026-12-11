@@ -225,7 +225,7 @@ public static partial class ReaderDocument
         a {{ color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }}
         .email-content img {{ max-width: 100%; height: auto; }}
         .email-content table {{ max-width: 100%; }}
-        .email-content.inverted {{ background: #dde0dc; color: #1a1c19; filter: {InvertFilter}; }}
+        .email-content.inverted {{ background: #dbdeda; color: #1a1c19; filter: {InvertFilter}; }}
         .email-content.inverted img, .email-content.inverted video, .email-content.inverted picture {{ filter: {InvertFilter}; }}
         .email-content.inverted picture img {{ filter: none; }}
         .email-content.original {{ background: #ffffff; color: #20231f; color-scheme: light; padding: 16px; border-radius: 8px; }}

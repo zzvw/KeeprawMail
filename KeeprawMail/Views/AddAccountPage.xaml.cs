@@ -154,13 +154,12 @@ namespace KeeprawMail.Views
                 ? "点下面的按钮，会在浏览器里打开 Microsoft 的登录页面，登录完自动回到这里。"
                 : "也可以不填密码，直接在浏览器里登录 Google：";
 
-            if (ProviderConfigs.TryGetValue(tag, out var config))
-            {
-                ImapServerTextBox.Text = config.imap;
-                ImapPortNumberBox.Value = config.imapPort;
-                SmtpServerTextBox.Text = config.smtp;
-                SmtpPortNumberBox.Value = config.smtpPort;
-            }
+            // “其他邮箱”没有预置服务器：清空，不留上一个选项填进去的地址
+            (string imap, int imapPort, string smtp, int smtpPort) config = ProviderConfigs.TryGetValue(tag, out var known) ? known : ("", 993, "", 465);
+            ImapServerTextBox.Text = config.imap;
+            ImapPortNumberBox.Value = config.imapPort;
+            SmtpServerTextBox.Text = config.smtp;
+            SmtpPortNumberBox.Value = config.smtpPort;
         }
 
         /// <summary>
@@ -279,16 +278,19 @@ namespace KeeprawMail.Views
                 if (accountProxy.Mode == KeeprawMail.Core.Networking.AccountProxyMode.Override)
                     await KeeprawMail.Services.AppServices.ProxyCredentials.SaveAccountAsync(account.Id, proxyCredentials);
 
-                // 导航回上一页
-                if (Frame.CanGoBack)
-                {
-                    Frame.GoBack();
-                }
+                FinishAdd(account);
             }
             catch (Exception ex)
             {
                 await ShowErrorDialog($"保存失败：{ex.Message}");
             }
+        }
+
+        /// <summary>账号存好后回到上一页并马上收一次信：账号和文件夹立刻出现在左边，连不上的原因显示在状态栏。</summary>
+        private async void FinishAdd(AccountProfile account)
+        {
+            if (Frame.CanGoBack) Frame.GoBack();
+            await App.MainViewModel.SyncSingleAccountAsync(account.Id);
         }
 
         /// <summary>
@@ -381,10 +383,7 @@ namespace KeeprawMail.Views
                 if (accountProxy.Mode == KeeprawMail.Core.Networking.AccountProxyMode.Override)
                     await KeeprawMail.Services.AppServices.ProxyCredentials.SaveAccountAsync(account.Id, proxyCredentials);
 
-                if (Frame.CanGoBack)
-                {
-                    Frame.GoBack();
-                }
+                FinishAdd(account);
             }
             catch (OperationCanceledException)
             {
