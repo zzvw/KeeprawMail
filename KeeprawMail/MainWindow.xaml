@@ -7,7 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid x:Name="RootGrid" Background="{ThemeResource KrSurfaceBrush}" DataContext="{x:Bind ViewModel, Mode=OneTime}">
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden" Background="{ThemeResource KrSurfaceBrush}" DataContext="{x:Bind ViewModel, Mode=OneTime}">
         <!-- Ctrl+E：把焦点移到标题栏里的搜索框 -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="E" Invoked="FocusSearch_Invoked"/>
