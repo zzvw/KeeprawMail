@@ -7,16 +7,6 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Page.Resources>
-        <Style x:Key="FormCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="16"/>
-        </Style>
-    </Page.Resources>
-
     <Grid Padding="24,16,24,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -30,18 +20,17 @@
                 <FontIcon Glyph="&#xE72B;"/> <!-- Back Arrow -->
             </Button>
             <TextBlock Text="添加邮箱账号" 
-                       FontSize="24" 
-                       FontWeight="SemiBold" 
+                       Style="{StaticResource KrPageTitleStyle}"
                        VerticalAlignment="Center"/>
         </StackPanel>
 
         <!-- 表单区域 -->
         <ScrollViewer Grid.Row="1">
             <StackPanel Spacing="8" Width="640" HorizontalAlignment="Left">
-                <Border Style="{StaticResource FormCardStyle}">
+                <Border Style="{StaticResource KrCardStyle}">
                 <StackPanel Spacing="12">
                 <!-- 服务商选择 -->
-                <TextBlock Text="邮箱服务商" FontWeight="SemiBold"/>
+                <TextBlock Text="邮箱服务商" Style="{StaticResource KrLabelStyle}"/>
                 <ComboBox x:Name="ProviderComboBox" 
                           HorizontalAlignment="Stretch"
                           SelectionChanged="ProviderComboBox_SelectionChanged">
@@ -58,13 +47,13 @@
                 </ComboBox>
 
                 <!-- 邮箱地址 -->
-                <TextBlock Text="邮箱地址" FontWeight="SemiBold"/>
+                <TextBlock Text="邮箱地址" Style="{StaticResource KrLabelStyle}"/>
                 <TextBox x:Name="EmailTextBox" 
                          PlaceholderText="example@gmail.com"
                          TextChanged="EmailTextBox_TextChanged"/>
 
                 <!-- 密码/授权码 -->
-                <TextBlock Text="密码或授权码" FontWeight="SemiBold"/>
+                <TextBlock Text="密码或授权码" Style="{StaticResource KrLabelStyle}"/>
                 <PasswordBox x:Name="PasswordBox" 
                              PlaceholderText="请输入密码或授权码"/>
                 
@@ -80,18 +69,18 @@
                         HorizontalAlignment="Stretch"
                         Click="OAuthLoginButton_Click"
                         Visibility="Collapsed"
-                        Height="40"/>
+                        Height="{StaticResource KrSpace10}"/>
                 </StackPanel>
                 </Border>
 
                 <!-- IMAP 设置 -->
-                <TextBlock Text="服务器" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0"/>
-                <Border Style="{StaticResource FormCardStyle}">
+                <TextBlock Text="服务器" Style="{StaticResource KrSectionHeadingStyle}" Margin="0,12,0,0"/>
+                <Border Style="{StaticResource KrCardStyle}">
                 <StackPanel Spacing="12">
-                <TextBlock Text="IMAP 服务器" FontWeight="SemiBold"/>
+                <TextBlock Text="IMAP 服务器" Style="{StaticResource KrLabelStyle}"/>
                 <TextBox x:Name="ImapServerTextBox" PlaceholderText="imap.example.com"/>
                 
-                <TextBlock Text="IMAP 端口" FontWeight="SemiBold"/>
+                <TextBlock Text="IMAP 端口" Style="{StaticResource KrLabelStyle}"/>
                 <NumberBox x:Name="ImapPortNumberBox" 
                            Value="993" 
                            Minimum="1" 
@@ -99,10 +88,10 @@
                            SpinButtonPlacementMode="Inline"/>
 
                 <!-- SMTP 设置 -->
-                <TextBlock Text="SMTP 服务器" FontWeight="SemiBold"/>
+                <TextBlock Text="SMTP 服务器" Style="{StaticResource KrLabelStyle}"/>
                 <TextBox x:Name="SmtpServerTextBox" PlaceholderText="smtp.example.com"/>
                 
-                <TextBlock Text="SMTP 端口" FontWeight="SemiBold"/>
+                <TextBlock Text="SMTP 端口" Style="{StaticResource KrLabelStyle}"/>
                 <NumberBox x:Name="SmtpPortNumberBox" 
                            Value="465" 
                            Minimum="1" 
@@ -113,14 +102,12 @@
 
                 <!-- 代理配置区域 -->
                 <TextBlock Text="代理（可选）"
-                           FontSize="16"
-                           FontWeight="SemiBold"
+                           Style="{StaticResource KrSectionHeadingStyle}"
                            Margin="0,12,0,0"/>
                 <TextBlock Text="保持“跟随全局代理”就使用设置页里的代理。"
-                           FontSize="12"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Style="{StaticResource KrCaptionStyle}"
                            TextWrapping="Wrap"/>
-                <Border Style="{StaticResource FormCardStyle}">
+                <Border Style="{StaticResource KrCardStyle}">
                 <StackPanel Spacing="12">
                     <ComboBox x:Name="AccountProxyTypeComboBox" 
                               Header="代理类型" 
@@ -146,7 +133,7 @@
                                     <Bold>SOCKS5</Bold>: 真正的 SOCKS5 协议。请填写代理软件的 SOCKS5 端口或 Mixed 端口；纯 HTTP 端口不能选 SOCKS5。
                                 </TextBlock>
                                 <TextBlock TextWrapping="Wrap"
-                                           Foreground="{ThemeResource SystemAccentColor}"
+                                           Foreground="{ThemeResource KrOnInfoBgBrush}"
                                            FontWeight="SemiBold">
                                     浏览器登录页使用浏览器/系统自己的代理设置，这里的代理只作用于本应用的网络请求。
                                 </TextBlock>
@@ -187,7 +174,7 @@
                     MinWidth="100"/>
             <Button Content="保存" 
                     Click="SaveButton_Click" 
-                    Style="{StaticResource AccentButtonStyle}" 
+                    Style="{StaticResource KrPrimaryButtonStyle}" 
                     MinWidth="100"/>
         </StackPanel>
     </Grid>

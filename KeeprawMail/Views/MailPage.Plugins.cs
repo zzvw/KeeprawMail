@@ -41,7 +41,7 @@ namespace KeeprawMail.Views
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(8),
                 Padding = new Thickness(6),
-                Background = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"],
+                Background = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrSurfaceSecondaryBrush"],
             };
             foreach (var item in buttons)
             {
@@ -246,13 +246,13 @@ namespace KeeprawMail.Views
                 switch (type)
                 {
                     case "heading":
-                        PluginPanelContent.Children.Add(new TextBlock { Text = block["text"]?.GetValue<string>() ?? "", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                        PluginPanelContent.Children.Add(new TextBlock { Text = block["text"]?.GetValue<string>() ?? "", FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrSectionHeadingFontSize"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
                         break;
                     case "text":
                         PluginPanelContent.Children.Add(new TextBlock { Text = block["text"]?.GetValue<string>() ?? "", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                         break;
                     case "status":
-                        PluginPanelContent.Children.Add(new TextBlock { Text = block["text"]?.GetValue<string>() ?? "", TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"] });
+                        PluginPanelContent.Children.Add(new TextBlock { Text = block["text"]?.GetValue<string>() ?? "", TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"] });
                         break;
                     case "progress":
                         var progress = new ProgressBar { Minimum = 0, Maximum = 1, Value = block["value"]?.GetValue<double>() ?? 0 };
@@ -275,7 +275,7 @@ namespace KeeprawMail.Views
                         PluginPanelContent.Children.Add(button);
                         break;
                     case "separator":
-                        PluginPanelContent.Children.Add(new Border { Height = 1, Background = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseLowBrush"] });
+                        PluginPanelContent.Children.Add(new Border { Height = 1, Background = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrDividerBrush"] });
                         break;
                 }
             }

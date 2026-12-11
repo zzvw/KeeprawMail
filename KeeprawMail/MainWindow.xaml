@@ -7,7 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid x:Name="RootGrid" DataContext="{x:Bind ViewModel, Mode=OneTime}">
+    <Grid x:Name="RootGrid" Background="{ThemeResource KrSurfaceBrush}" DataContext="{x:Bind ViewModel, Mode=OneTime}">
         <!-- Ctrl+E：把焦点移到标题栏里的搜索框 -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="E" Invoked="FocusSearch_Invoked"/>
@@ -35,27 +35,26 @@
                         Visibility="Collapsed"
                         ToolTipService.ToolTip="返回邮件"
                         Click="BackButton_Click">
-                    <FontIcon Glyph="&#xE72B;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE72B;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
                 <Button x:Name="NavToggleButton"
                         Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="折叠 / 展开导航栏"
                         Click="NavToggleButton_Click">
-                    <FontIcon Glyph="&#xE700;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE700;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
                 <Button x:Name="ListToggleButton"
                         Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="隐藏 / 显示邮件列表（隐藏后阅读区占满）"
                         Click="ListToggleButton_Click">
-                    <FontIcon Glyph="&#xE89F;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE89F;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
             </StackPanel>
 
-            <TextBlock Grid.Column="1"
-                       Text="Keepraw Mail"
-                       Style="{StaticResource CaptionTextBlockStyle}"
-                       VerticalAlignment="Center"
-                       Margin="10,0,16,0"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center" Margin="10,0,16,0">
+                <Image x:Name="TitleBarLogo" Height="{StaticResource KrSpace6}" Width="77" AutomationProperties.Name="Keepraw"/>
+                <TextBlock Text="Mail" Style="{StaticResource KrLabelStyle}" VerticalAlignment="Center"/>
+            </StackPanel>
 
             <!-- 按 Enter 或点放大镜提交搜索；清空回到当前文件夹的普通列表。只搜索本机已同步的邮件。 -->
             <StackPanel x:Name="SearchHost" Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -67,17 +66,17 @@
                                 Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
                                 QuerySubmitted="SearchBox_QuerySubmitted"/>
                 <ToggleButton IsChecked="{x:Bind ViewModel.SearchOnlyCurrentFolder, Mode=TwoWay}"
-                              Height="32"
+                              Height="{StaticResource KrControlHeight}"
                               Padding="8,0"
                               ToolTipService.ToolTip="只在当前文件夹里搜索">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="13"/>
-                        <TextBlock Text="仅当前文件夹" FontSize="12" VerticalAlignment="Center"/>
+                        <FontIcon Glyph="&#xE8B7;" FontSize="{StaticResource KrLabelFontSize}"/>
+                        <TextBlock Text="仅当前文件夹" FontSize="{StaticResource KrCaptionFontSize}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </ToggleButton>
             </StackPanel>
         </Grid>
 
-        <Frame x:Name="ContentFrame" Grid.Row="1" Navigated="ContentFrame_Navigated"/>
+        <Frame x:Name="ContentFrame" Grid.Row="1" FontFamily="{StaticResource KrFontUi}" Navigated="ContentFrame_Navigated"/>
     </Grid>
 </Window>

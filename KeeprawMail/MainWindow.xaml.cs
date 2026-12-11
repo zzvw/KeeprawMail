@@ -14,6 +14,8 @@ namespace KeeprawMail
         private int _trayUnreadCount;
         private bool _closeToTray = App.InitialCloseToTray;
         private bool _forceClose;
+        private readonly Microsoft.UI.Xaml.Media.Imaging.SvgImageSource _lightLogo = new(new Uri("ms-appx:///Assets/Keepraw/keepraw-lockup-light.svg"));
+        private readonly Microsoft.UI.Xaml.Media.Imaging.SvgImageSource _darkLogo = new(new Uri("ms-appx:///Assets/Keepraw/keepraw-lockup-dark.svg"));
 
         public MainViewModel ViewModel => App.MainViewModel;
 
@@ -33,14 +35,12 @@ namespace KeeprawMail
             _appWindow = AppWindow.GetFromWindowId(windowId);
             _nonClientInput = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(windowId);
 
-            // 内容延伸进标题栏；系统支持 Mica 时用 Mica 作窗口背景，不支持时用普通的纯色页面背景
+            // 内容延伸进标题栏；窗口用实色背景（RootGrid 的 KrSurfaceBrush），不用 Mica
             Title = "Keepraw Mail";
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
-            if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
-                SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
-            RootGrid.ActualThemeChanged += (_, _) => { ApplyFallbackBackground(); ApplyCaptionButtonColors(); };
-            AppTitleBar.Loaded += (_, _) => { ApplyFallbackBackground(); ApplyCaptionButtonColors(); UpdateTitleBarClickableRegions(); };
+            RootGrid.ActualThemeChanged += (_, _) => ApplyTitleBarTheme();
+            AppTitleBar.Loaded += (_, _) => { ApplyTitleBarTheme(); UpdateTitleBarClickableRegions(); };
             AppTitleBar.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
             TitleBarButtons.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
             SearchHost.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
@@ -95,6 +95,7 @@ namespace KeeprawMail
                         CloseButtonText = "返回",
                         DefaultButton = ContentDialogButton.Close,
                         XamlRoot = Content.XamlRoot,
+                        RequestedTheme = RootGrid.ActualTheme,
                     };
                     if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                     {
@@ -141,28 +142,12 @@ namespace KeeprawMail
 
         public void ShowSettings() => ContentFrame.Navigate(typeof(Views.SettingsPage));
 
-        /// <summary>没有 Mica 时窗口用纯色背景；颜色跟着程序里选的深浅色主题换，不能只在启动时取一次。</summary>
-        private void ApplyFallbackBackground()
-        {
-            if (SystemBackdrop != null) return;
-            RootGrid.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(RootGrid.ActualTheme == ElementTheme.Dark
-                ? Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)
-                : Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
-        }
-
-        /// <summary>系统的最小化 / 最大化 / 关闭按钮画在我们的标题栏上，图标颜色要跟着深浅色主题换。</summary>
-        private void ApplyCaptionButtonColors()
+        /// <summary>标题栏里的标志和系统的最小化 / 最大化 / 关闭按钮跟着深浅色主题换。</summary>
+        private void ApplyTitleBarTheme()
         {
             var dark = RootGrid.ActualTheme == ElementTheme.Dark;
-            var foreground = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
-            var titleBar = _appWindow.TitleBar;
-            titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-            titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-            titleBar.ButtonForegroundColor = foreground;
-            titleBar.ButtonHoverForegroundColor = foreground;
-            titleBar.ButtonHoverBackgroundColor = dark
-                ? Windows.UI.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x14, 0x00, 0x00, 0x00);
+            TitleBarLogo.Source = dark ? _darkLogo : _lightLogo;
+            _appWindow.TitleBar.PreferredTheme = dark ? TitleBarTheme.Dark : TitleBarTheme.Light;
         }
 
         /// <summary>

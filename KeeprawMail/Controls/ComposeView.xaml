@@ -6,10 +6,10 @@
     VerticalAlignment="Stretch">
     <UserControl.Resources>
         <Style x:Key="AttachmentChipStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="Background" Value="{ThemeResource KrSurfaceElevatedBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource KrBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="CornerRadius" Value="{StaticResource KrRadiusSm}"/>
             <Setter Property="Padding" Value="10,4,4,4"/>
         </Style>
     </UserControl.Resources>
@@ -30,21 +30,21 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Button x:Name="SendButton" Grid.Column="0" Style="{StaticResource AccentButtonStyle}" Click="SendButton_Click">
+                <Button x:Name="SendButton" Grid.Column="0" Style="{StaticResource KrPrimaryButtonStyle}" Click="SendButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE724;" FontSize="14"/>
+                        <FontIcon Glyph="&#xE724;" FontSize="{StaticResource KrBodyFontSize}"/>
                         <TextBlock Text="发送"/>
                     </StackPanel>
                 </Button>
                 <Button x:Name="AttachButton" Grid.Column="1" Click="AttachButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE723;" FontSize="14"/>
+                        <FontIcon Glyph="&#xE723;" FontSize="{StaticResource KrBodyFontSize}"/>
                         <TextBlock Text="添加附件"/>
                     </StackPanel>
                 </Button>
                 <Button x:Name="DiscardButton" Grid.Column="2" Click="DiscardButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                        <FontIcon Glyph="&#xE74D;" FontSize="{StaticResource KrBodyFontSize}"/>
                         <TextBlock Text="丢弃"/>
                     </StackPanel>
                 </Button>
@@ -69,25 +69,25 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="发件人" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Grid.Row="0" Text="发件人" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                 <TextBlock x:Name="FromText" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Center"
                            Margin="0,4,0,4" TextTrimming="CharacterEllipsis"/>
 
-                <TextBlock Grid.Row="1" Text="收件人" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Grid.Row="1" Text="收件人" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                 <AutoSuggestBox x:Name="ToBox" Grid.Row="1" Grid.Column="1" UpdateTextOnSelect="False"
                                 PlaceholderText="多个地址用逗号分隔，可以写成 名字 &lt;地址&gt;"
                                 TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
                 <HyperlinkButton x:Name="ShowCcButton" Grid.Row="1" Grid.Column="2" Content="抄送 / 密送" Click="ShowCcButton_Click"/>
 
-                <TextBlock x:Name="CcLabel" Grid.Row="2" Text="抄送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="CcLabel" Grid.Row="2" Text="抄送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                 <AutoSuggestBox x:Name="CcBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
                                 TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
 
-                <TextBlock x:Name="BccLabel" Grid.Row="3" Text="密送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="BccLabel" Grid.Row="3" Text="密送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                 <AutoSuggestBox x:Name="BccBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
                                 TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
 
-                <TextBlock Grid.Row="4" Text="主题" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Grid.Row="4" Text="主题" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                 <TextBox x:Name="SubjectBox" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" TextChanged="SubjectBox_TextChanged"/>
             </Grid>
 
@@ -99,7 +99,7 @@
             </ScrollViewer>
         </StackPanel>
 
-        <Border Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="1" BorderBrush="{ThemeResource KrDividerBrush}" BorderThickness="0,1,0,0">
             <WebView2 x:Name="BodyView" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
         </Border>
     </Grid>

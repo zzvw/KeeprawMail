@@ -40,6 +40,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (string.IsNullOrWhiteSpace(pathBox.Text))
@@ -66,6 +67,7 @@ namespace KeeprawMail.Views
                 Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
                 CloseButtonText = "确定",
                 XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             await dialog.ShowAsync();
         }
