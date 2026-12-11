@@ -47,6 +47,7 @@ namespace KeeprawMail.Views
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             if (string.IsNullOrWhiteSpace(pathBox.Text))
@@ -83,7 +84,7 @@ namespace KeeprawMail.Views
                     {
                         Text = "还没有安装插件。不安装插件时，主程序不会启动插件进程，也不会发任何 AI 请求。",
                         TextWrapping = TextWrapping.Wrap,
-                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"],
+                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"],
                     });
                     return;
                 }
@@ -117,7 +118,7 @@ namespace KeeprawMail.Views
                 TextWrapping = TextWrapping.Wrap,
             });
             if (!string.IsNullOrEmpty(runtime.LastError))
-                panel.Children.Add(new TextBlock { Text = "最近错误：" + runtime.LastError, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemErrorTextColor"] });
+                panel.Children.Add(new TextBlock { Text = "最近错误：" + runtime.LastError, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrErrorBrush"] });
             if (runtime.HasErrorOutput)
                 panel.Children.Add(new TextBlock { Text = "插件 stderr 有输出。为保护邮件内容和密钥，主程序不展示原文；请查看插件自己的日志。", TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = manifest.Description, TextWrapping = TextWrapping.Wrap });
@@ -184,6 +185,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
                 try
@@ -236,6 +238,7 @@ namespace KeeprawMail.Views
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             await Services.AppServices.Plugins.StopAsync(installationId);
@@ -296,7 +299,7 @@ namespace KeeprawMail.Views
         {
             var panel = new StackPanel { Spacing = 6 };
             panel.Children.Add(new TextBlock { Text = text.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock { Text = text.Description + " 插件申请理由：" + request.Reason, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            panel.Children.Add(new TextBlock { Text = text.Description + " 插件申请理由：" + request.Reason, TextWrapping = TextWrapping.Wrap, FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"] });
             var wildcard = new ToggleSwitch
             {
                 Header = "允许全部账号（包括以后添加的账号）",
@@ -332,13 +335,13 @@ namespace KeeprawMail.Views
             var panel = new StackPanel { Spacing = 6 };
             var text = PluginCapabilityText[ExternalCapabilities.NetworkFetch];
             panel.Children.Add(new TextBlock { Text = text.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock { Text = text.Description + " 插件申请理由：" + request.Reason, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            panel.Children.Add(new TextBlock { Text = text.Description + " 插件申请理由：" + request.Reason, TextWrapping = TextWrapping.Wrap, FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"] });
             var grants = await permissions.GetNetworkGrantsAsync(ExternalPrincipalTypes.Plugin, installationId);
             panel.Children.Add(new TextBlock
             {
                 Text = grants.Count == 0 ? "当前没有授权任何 URL。" : "已授权的精确 URL：\n" + string.Join("\n", grants),
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
+                FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"],
             });
             var endpoint = (await new PluginStore(new Data.DatabaseContext().ConnectionString).GetSettingsAsync(installationId)).FirstOrDefault(x => x.Key == "endpoint")?.Value.Trim() ?? "";
             var urlBox = new TextBox { Header = "要授权的精确 URL", Text = endpoint, MinWidth = 360 };

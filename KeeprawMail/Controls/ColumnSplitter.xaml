@@ -9,6 +9,6 @@
                 Width="1"
                 HorizontalAlignment="Center"
                 Visibility="Collapsed"
-                Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                Background="{ThemeResource KrDividerBrush}"/>
     </Grid>
 </UserControl>

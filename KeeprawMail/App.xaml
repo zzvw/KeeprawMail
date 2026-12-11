@@ -8,7 +8,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <!-- Other merged dictionaries here -->
+                <ResourceDictionary Source="ms-appx:///Assets/Keepraw/KeeprawTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
             
             <!-- 值转换器 -->
@@ -18,24 +18,30 @@
             <converters:NullToVisibleConverter x:Key="NullToVisibleConverter"/>
 
             <!-- 标题栏和导航栏里只有图标的按钮：平时透明，鼠标移上去才有底色 -->
-            <Style x:Key="TitleBarButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Style x:Key="TitleBarButtonStyle" TargetType="Button" BasedOn="{StaticResource KrButtonStyle}">
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="Width" Value="40"/>
-                <Setter Property="Height" Value="36"/>
+                <Setter Property="Width" Value="{StaticResource KrSpace10}"/>
+                <Setter Property="Height" Value="{StaticResource KrControlHeight}"/>
                 <Setter Property="Padding" Value="0"/>
-                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="CornerRadius" Value="{StaticResource KrRadiusSm}"/>
             </Style>
 
             <!-- 导航栏底部的整行按钮（添加账号、设置） -->
-            <Style x:Key="NavFooterButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Style x:Key="NavFooterButtonStyle" TargetType="Button" BasedOn="{StaticResource KrButtonStyle}">
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="HorizontalAlignment" Value="Stretch"/>
                 <Setter Property="HorizontalContentAlignment" Value="Left"/>
-                <Setter Property="Height" Value="36"/>
+                <Setter Property="Height" Value="{StaticResource KrControlHeight}"/>
                 <Setter Property="Padding" Value="12,0"/>
-                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="CornerRadius" Value="{StaticResource KrRadiusSm}"/>
+            </Style>
+
+            <!-- 嵌在列表行、卡片里的小按钮：不套用标准控件高度 -->
+            <Style x:Key="InlineButtonStyle" TargetType="Button" BasedOn="{StaticResource KrButtonStyle}">
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="FontSize" Value="{StaticResource KrCaptionFontSize}"/>
             </Style>
         </ResourceDictionary>
     </Application.Resources>

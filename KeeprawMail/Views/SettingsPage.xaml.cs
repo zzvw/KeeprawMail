@@ -290,6 +290,7 @@ namespace KeeprawMail.Views
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = this.Content.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             var name = nameBox.Text.Trim();
@@ -329,7 +330,7 @@ namespace KeeprawMail.Views
                     {
                         Text = "还没有 MCP profile。新建后把连接命令复制到 Claude Desktop、Cursor 等外部客户端；profile 默认停用且没有任何授权。",
                         TextWrapping = TextWrapping.Wrap,
-                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"],
+                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"],
                     });
                     return;
                 }
@@ -379,7 +380,7 @@ namespace KeeprawMail.Views
                     {
                         Text = "命名管道：" + Services.McpHostService.PipeNameFor(profile.Id) + "（只允许当前 Windows 用户连接，不监听 TCP/HTTP 端口）",
                         TextWrapping = TextWrapping.Wrap,
-                        FontSize = 12,
+                        FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"],
                     });
 
                     foreach (var capability in McpCapabilities)
@@ -398,6 +399,7 @@ namespace KeeprawMail.Views
                             CloseButtonText = "取消",
                             DefaultButton = ContentDialogButton.Close,
                             XamlRoot = this.Content.XamlRoot,
+                            RequestedTheme = ActualTheme,
                         };
                         if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
                         try
@@ -440,7 +442,7 @@ namespace KeeprawMail.Views
         {
             var panel = new StackPanel { Spacing = 6 };
             panel.Children.Add(new TextBlock { Text = capability.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock { Text = capability.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            panel.Children.Add(new TextBlock { Text = capability.Description, TextWrapping = TextWrapping.Wrap, FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"] });
 
             var wildcard = new ToggleSwitch
             {
@@ -578,7 +580,8 @@ namespace KeeprawMail.Views
                 Title = title,
                 Content = message,
                 CloseButtonText = "确定",
-                XamlRoot = this.Content.XamlRoot
+                XamlRoot = this.Content.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             await dialog.ShowAsync();
         }
@@ -593,7 +596,8 @@ namespace KeeprawMail.Views
                 Title = title,
                 Content = message,
                 CloseButtonText = "确定",
-                XamlRoot = this.Content.XamlRoot
+                XamlRoot = this.Content.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             await dialog.ShowAsync();
         }
@@ -639,7 +643,7 @@ namespace KeeprawMail.Views
                 {
                     Text = "完整下载会把原始邮件保存成本地 .eml；超过大小限制的邮件先只保留邮件头，打开时会优先下载该封完整邮件。",
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"],
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"],
                 });
                 panel.Children.Add(scope);
                 panel.Children.Add(days);
@@ -659,6 +663,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
@@ -706,6 +711,7 @@ namespace KeeprawMail.Views
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             account.DisplayName = displayName.Text.Trim();
@@ -742,7 +748,8 @@ namespace KeeprawMail.Views
                         PrimaryButtonText = "保存",
                         CloseButtonText = "取消",
                         DefaultButton = ContentDialogButton.Primary,
-                        XamlRoot = this.Content.XamlRoot
+                        XamlRoot = this.Content.XamlRoot,
+                        RequestedTheme = ActualTheme,
                     };
 
                     // 创建对话框内容
@@ -911,7 +918,8 @@ namespace KeeprawMail.Views
                     PrimaryButtonText = "立即同步",
                     CloseButtonText = "稍后",
                     DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = this.Content.XamlRoot
+                    XamlRoot = this.Content.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await next.ShowAsync() == ContentDialogResult.Primary)
                 {
@@ -957,7 +965,8 @@ namespace KeeprawMail.Views
                         PrimaryButtonText = "删除",
                         CloseButtonText = "取消",
                         DefaultButton = ContentDialogButton.Close,
-                        XamlRoot = this.Content.XamlRoot
+                        XamlRoot = this.Content.XamlRoot,
+                        RequestedTheme = ActualTheme,
                     };
 
                     var result = await dialog.ShowAsync();

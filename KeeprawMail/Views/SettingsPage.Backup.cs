@@ -35,6 +35,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (string.IsNullOrWhiteSpace(pathBox.Text))
@@ -82,6 +83,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (string.IsNullOrWhiteSpace(pathBox.Text))
@@ -133,6 +135,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (string.IsNullOrWhiteSpace(box.Text))
@@ -188,6 +191,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (accountBox.SelectedItem is not ComboBoxItem selected || selected.Tag is not string accountId)
@@ -244,6 +248,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (accountBox.SelectedItem is not ComboBoxItem selected || selected.Tag is not string accountId
@@ -289,6 +294,7 @@ namespace KeeprawMail.Views
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (password.Password.Length == 0)

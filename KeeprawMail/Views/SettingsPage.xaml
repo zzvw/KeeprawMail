@@ -10,22 +10,14 @@
 
     <Page.Resources>
         <!-- 设置卡片：一行一个设置项，左边说明，右边控件 -->
-        <Style x:Key="SettingsCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
+        <Style x:Key="SettingsCardStyle" TargetType="Border" BasedOn="{StaticResource KrCardStyle}">
             <Setter Property="Padding" Value="16,12,16,12"/>
         </Style>
-        <Style x:Key="SettingsSectionTitleStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="24"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <Style x:Key="SettingsSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource KrPageTitleStyle}">
             <Setter Property="Margin" Value="0,0,0,8"/>
         </Style>
-        <Style x:Key="SettingsHintStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
+        <Style x:Key="SettingsHintStyle" TargetType="TextBlock" BasedOn="{StaticResource KrCaptionStyle}">
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
         </Style>
         <Style x:Key="SettingsSwitchStyle" TargetType="ToggleSwitch">
             <Setter Property="OnContent" Value="开"/>
@@ -44,41 +36,41 @@
 
         <!-- 左侧分类 -->
         <StackPanel Grid.Column="0" Padding="8,16,4,8" Spacing="8">
-            <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" Margin="12,0,0,4"/>
+            <TextBlock Text="设置" Style="{StaticResource KrSectionHeadingStyle}" Margin="12,0,0,4"/>
             <ListView x:Name="CategoryList" SelectionMode="Single" SelectionChanged="CategoryList_SelectionChanged">
                 <ListViewItem Tag="General">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE713;" FontSize="16"/>
+                        <FontIcon Glyph="&#xE713;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="常规"/>
                     </StackPanel>
                 </ListViewItem>
                 <ListViewItem Tag="Accounts">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE77B;" FontSize="16"/>
+                        <FontIcon Glyph="&#xE77B;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="账号"/>
                     </StackPanel>
                 </ListViewItem>
                 <ListViewItem Tag="Proxy">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE774;" FontSize="16"/>
+                        <FontIcon Glyph="&#xE774;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="网络代理"/>
                     </StackPanel>
                 </ListViewItem>
                 <ListViewItem Tag="Plugins">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xEA86;" FontSize="16"/>
+                        <FontIcon Glyph="&#xEA86;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="插件与 MCP"/>
                     </StackPanel>
                 </ListViewItem>
                 <ListViewItem Tag="Data">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
+                        <FontIcon Glyph="&#xE8B7;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="备份与数据"/>
                     </StackPanel>
                 </ListViewItem>
                 <ListViewItem Tag="About">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE946;" FontSize="16"/>
+                        <FontIcon Glyph="&#xE946;" FontSize="{StaticResource KrCardTitleFontSize}"/>
                         <TextBlock Text="关于"/>
                     </StackPanel>
                 </ListViewItem>
@@ -113,8 +105,8 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="新邮件通知"/>
                                 <TextBlock x:Name="NotificationErrorText"
-                                           Foreground="{ThemeResource SystemErrorTextColor}"
-                                           FontSize="12"
+                                           Foreground="{ThemeResource KrErrorBrush}"
+                                           FontSize="{StaticResource KrCaptionFontSize}"
                                            TextWrapping="Wrap"
                                            Visibility="Collapsed"/>
                             </StackPanel>
@@ -204,7 +196,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <FontIcon Glyph="&#xE715;" FontSize="18" VerticalAlignment="Center"/>
+                                            <FontIcon Glyph="&#xE715;" FontSize="{StaticResource KrSectionHeadingFontSize}" VerticalAlignment="Center"/>
                                             <StackPanel Grid.Column="1">
                                                 <TextBlock Text="{x:Bind Email}" FontWeight="SemiBold"/>
                                                 <TextBlock Text="{x:Bind ProxySummary}" Style="{StaticResource SettingsHintStyle}"/>
@@ -273,7 +265,7 @@
                                          Header="代理密码（可空，保存在安全凭据存储）"/>
                             <Button Content="保存代理设置"
                                     Click="SaveProxy_Click"
-                                    Style="{StaticResource AccentButtonStyle}"/>
+                                    Style="{StaticResource KrPrimaryButtonStyle}"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -281,7 +273,7 @@
                 <StackPanel x:Name="PluginsSection" Spacing="4" Visibility="Collapsed">
                     <TextBlock Text="插件与 MCP" Style="{StaticResource SettingsSectionTitleStyle}"/>
 
-                    <TextBlock Text="MCP" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                    <TextBlock Text="MCP" Style="{StaticResource KrSectionHeadingStyle}" Margin="0,4,0,4"/>
                     <TextBlock Text="MCP 默认关闭。外部 AI 客户端拿到邮件内容后，可能把内容发送到它自己的云端。KeeprawMail 只能控制哪些内容通过 MCP 离开本程序，不能控制外部客户端之后如何使用这些内容。搜索权限本身能探测正文内容。"
                                Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
                     <Border Style="{StaticResource SettingsCardStyle}">
@@ -304,7 +296,7 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="插件" FontSize="16" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                    <TextBlock Text="插件" Style="{StaticResource KrSectionHeadingStyle}" Margin="0,16,0,4"/>
                     <TextBlock Text="插件是独立 exe 进程，不是操作系统沙箱；恶意插件在协议外仍可能做普通桌面软件能做的事。只安装你信任的插件。主程序不内置 AI；不安装或不启用插件时不会启动插件进程，也不会发 AI 请求。"
                                Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
                     <Border Style="{StaticResource SettingsCardStyle}">

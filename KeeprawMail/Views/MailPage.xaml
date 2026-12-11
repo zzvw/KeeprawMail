@@ -29,20 +29,20 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Button Style="{StaticResource AccentButtonStyle}"
+                <Button Style="{StaticResource KrPrimaryButtonStyle}"
                         HorizontalAlignment="Stretch"
-                        Height="36"
+                        Height="{StaticResource KrControlHeight}"
                         Click="NewMailButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE70F;" FontSize="14"/>
+                        <FontIcon Glyph="&#xE70F;" FontSize="{StaticResource KrBodyFontSize}"/>
                         <TextBlock Text="写邮件"/>
                     </StackPanel>
                 </Button>
                 <Button Grid.Column="1"
-                        Width="40" Height="36" Padding="0"
+                        Width="{StaticResource KrSpace10}" Height="{StaticResource KrControlHeight}" Padding="0"
                         ToolTipService.ToolTip="同步所有账号"
                         Command="{x:Bind ViewModel.RefreshCommand}">
-                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE72C;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
             </Grid>
 
@@ -62,7 +62,7 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <FontIcon Glyph="{x:Bind Glyph}"
-                                      FontSize="14"
+                                      FontSize="{StaticResource KrBodyFontSize}"
                                       Visibility="{x:Bind GlyphVisibility}"
                                       VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="1"
@@ -75,8 +75,8 @@
                             <TextBlock Grid.Column="2"
                                        Text="{x:Bind UnreadText}"
                                        Visibility="{x:Bind UnreadVisibility}"
-                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                       FontSize="12"
+                                       Foreground="{ThemeResource KrOnSurfaceBrush}"
+                                       FontSize="{StaticResource KrCaptionFontSize}"
                                        FontWeight="SemiBold"
                                        VerticalAlignment="Center"/>
                         </Grid>
@@ -87,14 +87,14 @@
             <StackPanel Grid.Row="2" Spacing="2">
                 <Button Style="{StaticResource NavFooterButtonStyle}" Click="AddAccountButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE8FA;" FontSize="14"/>
-                        <TextBlock Text="添加账号" FontSize="13"/>
+                        <FontIcon Glyph="&#xE8FA;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        <TextBlock Text="添加账号" FontSize="{StaticResource KrLabelFontSize}"/>
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource NavFooterButtonStyle}" Click="SettingsButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE713;" FontSize="14"/>
-                        <TextBlock Text="设置" FontSize="13"/>
+                        <FontIcon Glyph="&#xE713;" FontSize="{StaticResource KrBodyFontSize}"/>
+                        <TextBlock Text="设置" FontSize="{StaticResource KrLabelFontSize}"/>
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -103,23 +103,23 @@
         <!-- 导航栏（折叠）：只剩一列图标 -->
         <Grid x:Name="NavCompactPanel" Grid.Column="0" Visibility="Collapsed" Padding="4,4,4,8">
             <StackPanel Spacing="4" VerticalAlignment="Top">
-                <Button Style="{StaticResource AccentButtonStyle}" Width="40" Height="36" Padding="0"
+                <Button Style="{StaticResource KrPrimaryButtonStyle}" Width="{StaticResource KrSpace10}" Height="{StaticResource KrControlHeight}" Padding="0"
                         ToolTipService.ToolTip="写邮件" Click="NewMailButton_Click">
-                    <FontIcon Glyph="&#xE70F;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE70F;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
                 <Button Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="同步所有账号" Command="{x:Bind ViewModel.RefreshCommand}">
-                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE72C;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
             </StackPanel>
             <StackPanel Spacing="4" VerticalAlignment="Bottom">
                 <Button Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="添加账号" Click="AddAccountButton_Click">
-                    <FontIcon Glyph="&#xE8FA;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE8FA;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
                 <Button Style="{StaticResource TitleBarButtonStyle}"
                         ToolTipService.ToolTip="设置" Click="SettingsButton_Click">
-                    <FontIcon Glyph="&#xE713;" FontSize="14"/>
+                    <FontIcon Glyph="&#xE713;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
             </StackPanel>
         </Grid>
@@ -129,10 +129,9 @@
 
         <!-- 内容区：一张压在窗口背景上的卡片，里面是操作栏、邮件列表、阅读区和状态栏 -->
         <Border Grid.Column="2"
-                Background="{ThemeResource LayerFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1,1,0,0"
-                CornerRadius="8,0,0,0">
+                Background="{ThemeResource KrSurfaceElevatedBrush}"
+                BorderBrush="{ThemeResource KrBorderBrush}"
+                BorderThickness="1,1,0,0">
         <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -163,8 +162,8 @@
                       Visibility="{x:Bind ViewModel.SearchBannerVisibility, Mode=OneWay}"
                       Padding="12,6"
                       ColumnSpacing="8"
-                      Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}"
-                      BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}"
+                      Background="{ThemeResource KrSurfaceSecondaryBrush}"
+                      BorderBrush="{ThemeResource KrDividerBrush}"
                       BorderThickness="0,0,0,1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -175,13 +174,13 @@
                                   Visibility="{x:Bind ViewModel.SearchProgressVisibility, Mode=OneWay}"/>
                     <TextBlock Grid.Column="1"
                                Text="{x:Bind ViewModel.SearchSummary, Mode=OneWay}"
-                               FontSize="12"
+                               FontSize="{StaticResource KrCaptionFontSize}"
                                VerticalAlignment="Center"
                                TextWrapping="Wrap"/>
                     <HyperlinkButton Grid.Column="2"
                                      Content="清除搜索"
                                      Padding="4,2"
-                                     FontSize="12"
+                                     FontSize="{StaticResource KrCaptionFontSize}"
                                      Command="{x:Bind ViewModel.ClearSearchCommand}"/>
                 </Grid>
 
@@ -212,9 +211,9 @@
                                 <TextBlock Text="{x:Bind GroupHeader, Mode=OneWay}"
                                            Visibility="{x:Bind GroupHeaderVisibility, Mode=OneWay}"
                                            Margin="8,10,0,2"
-                                           FontSize="12"
+                                           FontSize="{StaticResource KrCaptionFontSize}"
                                            FontWeight="SemiBold"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                           Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                                 <Grid Grid.Row="1" Padding="0,9" ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="8"/>     <!-- 未读圆点 -->
@@ -225,17 +224,17 @@
                                 <Ellipse Grid.Column="0"
                                          Width="8"
                                          Height="8"
-                                         Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                         Fill="{ThemeResource KrPrimaryBrush}"
                                          VerticalAlignment="Top"
                                          Margin="0,12,0,0"
                                          Visibility="{x:Bind UnreadIndicatorVisibility, Mode=OneWay}"/>
 
-                                <!-- 头像：发件人名字的第一个字，底色按发件人地址固定；不联网取头像 -->
+                                <!-- 头像：发件人名字的第一个字；不联网取头像 -->
                                 <Grid Grid.Column="1" Width="32" Height="32" VerticalAlignment="Top">
-                                    <Ellipse Fill="{x:Bind AvatarBackground}"/>
+                                    <Ellipse Fill="{ThemeResource KrSurfaceSecondaryBrush}"/>
                                     <TextBlock Text="{x:Bind AvatarInitial}"
-                                               Foreground="White"
-                                               FontSize="14"
+                                               Foreground="{ThemeResource KrOnSurfaceBrush}"
+                                               FontSize="{StaticResource KrBodyFontSize}"
                                                FontWeight="SemiBold"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"/>
@@ -249,14 +248,14 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{x:Bind SenderName}"
                                                    FontWeight="{x:Bind SubjectFontWeight, Mode=OneWay}"
-                                                   FontSize="14"
+                                                   FontSize="{StaticResource KrBodyFontSize}"
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxLines="1"/>
                                         <TextBlock Grid.Column="1"
                                                    Text="{x:Bind DisplayDate}"
-                                                   FontSize="12"
+                                                   FontSize="{StaticResource KrCaptionFontSize}"
                                                    VerticalAlignment="Center"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Foreground="{ThemeResource KrTextSecondaryBrush}"
                                                    ToolTipService.ToolTip="{x:Bind FullDateTooltip}"/>
                                     </Grid>
 
@@ -268,17 +267,17 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{x:Bind Subject}"
                                                    FontWeight="{x:Bind SubjectFontWeight, Mode=OneWay}"
-                                                   FontSize="13"
+                                                   FontSize="{StaticResource KrLabelFontSize}"
                                                    VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"
                                                    MaxLines="1"/>
                                         <!-- 附件标记：本地完整 .eml 中有附件时显示 -->
                                         <FontIcon Grid.Column="1"
                                                   Glyph="&#xE723;"
-                                                  FontSize="12"
+                                                  FontSize="{StaticResource KrCaptionFontSize}"
                                                   VerticalAlignment="Center"
                                                   Margin="6,0,2,0"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  Foreground="{ThemeResource KrTextSecondaryBrush}"
                                                   Visibility="{x:Bind AttachmentVisibility, Mode=OneWay}"
                                                   ToolTipService.ToolTip="有附件"/>
                                         <Button Grid.Column="2"
@@ -290,16 +289,16 @@
                                                 ToolTipService.ToolTip="星标"
                                                 Click="StarButton_Click">
                                             <FontIcon Glyph="{x:Bind StarGlyph, Mode=OneWay}"
-                                                      Foreground="{x:Bind StarForeground, Mode=OneWay}"
-                                                      FontSize="13"/>
+                                                      Foreground="{ThemeResource KrTextSecondaryBrush}"
+                                                      FontSize="{StaticResource KrLabelFontSize}"/>
                                         </Button>
                                     </Grid>
 
                                     <!-- 搜索结果：所属账号 · 文件夹（首页统一收件箱不显示） -->
                                     <TextBlock Text="{x:Bind LocationLabel, Mode=OneWay}"
                                                Visibility="{x:Bind LocationVisibility, Mode=OneWay}"
-                                               FontSize="11"
-                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                               FontSize="{StaticResource KrCaptionFontSize}"
+                                               Foreground="{ThemeResource KrOnSurfaceBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1"/>
 
@@ -307,47 +306,49 @@
                                     <TextBlock Text="{x:Bind SnippetDisplay, Mode=OneWay}"
                                                local:TextHighlighting.Ranges="{x:Bind SearchHighlights, Mode=OneWay}"
                                                Opacity="{x:Bind SnippetOpacity, Mode=OneWay}"
-                                               FontSize="12"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               FontSize="{StaticResource KrCaptionFontSize}"
+                                               Foreground="{ThemeResource KrTextSecondaryBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1"
                                                TextWrapping="NoWrap"
                                                IsTextSelectionEnabled="False"/>
 
                                     <!-- 会话：默认折叠为一行；展开后每一封成员都可单独打开 -->
-                                    <Button Padding="0,2"
+                                    <Button Style="{StaticResource InlineButtonStyle}"
+                                            Padding="0,2"
                                             Background="Transparent"
                                             BorderThickness="0"
                                             HorizontalAlignment="Left"
                                             Visibility="{x:Bind ConversationToggleVisibility, Mode=OneWay}"
                                             Click="ConversationToggleButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <FontIcon Glyph="{x:Bind ConversationToggleGlyph, Mode=OneWay}" FontSize="11"/>
+                                            <FontIcon Glyph="{x:Bind ConversationToggleGlyph, Mode=OneWay}" FontSize="{StaticResource KrCaptionFontSize}"/>
                                             <TextBlock Text="{x:Bind ConversationToggleText, Mode=OneWay}"
-                                                       FontSize="12"
-                                                       Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                                       FontSize="{StaticResource KrCaptionFontSize}"
+                                                       Foreground="{ThemeResource KrOnSurfaceBrush}"/>
                                         </StackPanel>
                                     </Button>
                                     <ItemsControl ItemsSource="{x:Bind ConversationChildren, Mode=OneWay}"
                                                   Visibility="{x:Bind ConversationExpansionVisibility, Mode=OneWay}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="models:EmailMessage">
-                                                <Button Click="ConversationChild_Click"
+                                                <Button Style="{StaticResource InlineButtonStyle}"
+                                                        Click="ConversationChild_Click"
                                                         Padding="8,5"
                                                         Margin="0,1,0,0"
                                                         HorizontalAlignment="Stretch"
                                                         HorizontalContentAlignment="Stretch"
-                                                        Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}">
+                                                        Background="{ThemeResource KrSurfaceSecondaryBrush}">
                                                     <Grid ColumnSpacing="8">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel Grid.Column="0">
-                                                            <TextBlock Text="{x:Bind SenderName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                                                            <TextBlock Text="{x:Bind Subject}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                                            <TextBlock Text="{x:Bind SenderName}" FontSize="{StaticResource KrCaptionFontSize}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                                            <TextBlock Text="{x:Bind Subject}" FontSize="{StaticResource KrCaptionFontSize}" TextTrimming="CharacterEllipsis" MaxLines="1"/>
                                                         </StackPanel>
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind DisplayDate}" FontSize="11" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind DisplayDate}" FontSize="{StaticResource KrCaptionFontSize}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                                                     </Grid>
                                                 </Button>
                                             </DataTemplate>
@@ -367,7 +368,7 @@
                            Margin="24,48,24,24"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Top"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                           Foreground="{ThemeResource KrTextSecondaryBrush}"/>
 
                 <!-- 搜索空状态：没有匹配结果时明确提示，不保留旧结果 -->
                 <TextBlock Grid.Row="1"
@@ -378,7 +379,7 @@
                            TextAlignment="Center"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Top"
-                           Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>
+                           Foreground="{ThemeResource KrTextSecondaryBrush}"/>
 
                 <!-- 大量结果分页：每次追加 200 封，不一次加载全部 -->
                 <Button Grid.Row="2"
@@ -441,7 +442,7 @@
                            Text="选择一封邮件开始阅读"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                           Foreground="{ThemeResource KrTextSecondaryBrush}"
                            Visibility="Visible"/>
 
                 <!-- TabView for multiple emails -->
@@ -462,20 +463,20 @@
                     Grid.Column="3"
                     Width="320"
                     Visibility="Collapsed"
-                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderBrush="{ThemeResource KrDividerBrush}"
                     BorderThickness="1,0,0,0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <Grid Grid.Row="0" Padding="12" ColumnSpacing="8" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" BorderThickness="0,0,0,1">
+                    <Grid Grid.Row="0" Padding="12" ColumnSpacing="8" BorderBrush="{ThemeResource KrDividerBrush}" BorderThickness="0,0,0,1">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="PluginPanelTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        <Button x:Name="PluginPanelCloseButton" Grid.Column="1" Content="×" Padding="8,2" Click="PluginPanelCloseButton_Click"/>
+                        <Button x:Name="PluginPanelCloseButton" Grid.Column="1" Content="×" Style="{StaticResource InlineButtonStyle}" Padding="8,2" Click="PluginPanelCloseButton_Click"/>
                     </Grid>
                     <ScrollViewer Grid.Row="1" Padding="12">
                         <StackPanel x:Name="PluginPanelContent" Spacing="10"/>
@@ -486,7 +487,7 @@
 
         <!-- Status Bar -->
         <Border Grid.Row="2"
-                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderBrush="{ThemeResource KrDividerBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="12,6">
             <Grid ColumnSpacing="12">
@@ -497,23 +498,23 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                           FontSize="12"
+                           FontSize="{StaticResource KrCaptionFontSize}"
                            VerticalAlignment="Center"
-                           Foreground="{ThemeResource SystemControlForegroundBaseHighBrush}"/>
+                           Foreground="{ThemeResource KrOnSurfaceBrush}"/>
                 <TextBlock Grid.Column="1"
                            Text="{x:Bind ViewModel.AutoReceiveStatusText, Mode=OneWay}"
-                           FontSize="12"
+                           FontSize="{StaticResource KrCaptionFontSize}"
                            VerticalAlignment="Center"
-                           Foreground="{ThemeResource SystemControlForegroundBaseMediumHighBrush}"
+                           Foreground="{ThemeResource KrTextSecondaryBrush}"
                            Visibility="{x:Bind ViewModel.AutoReceiveStatusVisibility, Mode=OneWay}"/>
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             Spacing="6"
                             Visibility="{x:Bind ViewModel.OutboxStatusVisibility, Mode=OneWay}">
                     <TextBlock Text="{x:Bind ViewModel.OutboxStatusText, Mode=OneWay}"
-                               FontSize="12"
+                               FontSize="{StaticResource KrCaptionFontSize}"
                                VerticalAlignment="Center"/>
-                    <Button Content="查看 / 重试" Padding="8,2" FontSize="12" Click="OutboxButton_Click"/>
+                    <Button Content="查看 / 重试" Style="{StaticResource InlineButtonStyle}" Padding="8,2" Click="OutboxButton_Click"/>
                 </StackPanel>
                 <StackPanel Grid.Column="3"
                             Orientation="Horizontal"
@@ -521,11 +522,11 @@
                             Visibility="{x:Bind ViewModel.DownloadProgressVisibility, Mode=OneWay}">
                     <ProgressRing Width="14" Height="14" IsActive="True" VerticalAlignment="Center"/>
                     <TextBlock Text="{x:Bind ViewModel.DownloadProgressText, Mode=OneWay}"
-                               FontSize="12"
+                               FontSize="{StaticResource KrCaptionFontSize}"
                                VerticalAlignment="Center"/>
-                    <Button Content="暂停" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.PauseFullDownloadCommand}"/>
-                    <Button Content="继续" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.ResumeFullDownloadCommand}"/>
-                    <Button Content="取消" Padding="8,2" FontSize="12" Command="{x:Bind ViewModel.CancelFullDownloadCommand}"/>
+                    <Button Content="暂停" Style="{StaticResource InlineButtonStyle}" Padding="8,2" Command="{x:Bind ViewModel.PauseFullDownloadCommand}"/>
+                    <Button Content="继续" Style="{StaticResource InlineButtonStyle}" Padding="8,2" Command="{x:Bind ViewModel.ResumeFullDownloadCommand}"/>
+                    <Button Content="取消" Style="{StaticResource InlineButtonStyle}" Padding="8,2" Command="{x:Bind ViewModel.CancelFullDownloadCommand}"/>
                 </StackPanel>
             </Grid>
         </Border>

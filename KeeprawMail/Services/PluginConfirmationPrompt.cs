@@ -43,6 +43,7 @@ namespace KeeprawMail.Services
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = window.Content.XamlRoot,
+                    RequestedTheme = ((Microsoft.UI.Xaml.FrameworkElement)window.Content).ActualTheme,
                 };
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);

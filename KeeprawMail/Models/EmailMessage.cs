@@ -182,15 +182,11 @@ namespace KeeprawMail.Models
                 if (SetProperty(ref _isStarred, value))
                 {
                     OnPropertyChanged(nameof(StarGlyph));
-                    OnPropertyChanged(nameof(StarForeground));
                 }
             }
         }
 
         public string StarGlyph => IsStarred ? "\uE735" : "\uE734"; // Solid Star : Outline Star
-        public Microsoft.UI.Xaml.Media.Brush StarForeground => IsStarred 
-            ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gold) 
-            : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray);
 
         /// <summary>
         /// 未读指示器可见性 (替代 Converter)
@@ -286,21 +282,6 @@ namespace KeeprawMail.Models
         public Visibility GroupHeaderVisibility => string.IsNullOrEmpty(_groupHeader) ? Visibility.Collapsed : Visibility.Visible;
 
         public string AvatarInitial => KeeprawMail.Core.Layout.SenderAvatar.Initial(SenderName, SenderAddress);
-
-        private static readonly Windows.UI.Color[] AvatarColors =
-        {
-            Windows.UI.Color.FromArgb(255, 0x00, 0x78, 0xD4),
-            Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10),
-            Windows.UI.Color.FromArgb(255, 0xC2, 0x39, 0xB3),
-            Windows.UI.Color.FromArgb(255, 0xCA, 0x50, 0x10),
-            Windows.UI.Color.FromArgb(255, 0x03, 0x83, 0x87),
-            Windows.UI.Color.FromArgb(255, 0x87, 0x64, 0xB8),
-            Windows.UI.Color.FromArgb(255, 0xC5, 0x0F, 0x1F),
-            Windows.UI.Color.FromArgb(255, 0x5C, 0x6B, 0x7A),
-        };
-
-        public Microsoft.UI.Xaml.Media.Brush AvatarBackground => new Microsoft.UI.Xaml.Media.SolidColorBrush(
-            AvatarColors[KeeprawMail.Core.Layout.SenderAvatar.ColorIndex(SenderName, SenderAddress)]);
 
         public Visibility LocationVisibility => string.IsNullOrEmpty(_locationLabel) ? Visibility.Collapsed : Visibility.Visible;
 

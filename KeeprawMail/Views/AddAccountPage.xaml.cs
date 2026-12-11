@@ -377,7 +377,8 @@ namespace KeeprawMail.Views
                 Title = title,
                 Content = message,
                 CloseButtonText = "确定",
-                XamlRoot = this.Content.XamlRoot
+                XamlRoot = this.Content.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             await dialog.ShowAsync();
         }
@@ -389,7 +390,8 @@ namespace KeeprawMail.Views
                 Title = "错误",
                 Content = message,
                 CloseButtonText = "确定",
-                XamlRoot = this.Content.XamlRoot
+                XamlRoot = this.Content.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             await dialog.ShowAsync();
         }

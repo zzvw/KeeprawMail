@@ -205,7 +205,8 @@ namespace KeeprawMail.Controls
             {
                 var remove = new Button
                 {
-                    Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+                    Content = new FontIcon { Glyph = "\uE711", FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrCaptionFontSize"] },
+                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["InlineButtonStyle"],
                     Padding = new Thickness(4),
                     Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
@@ -219,7 +220,7 @@ namespace KeeprawMail.Controls
                     ScheduleAutosave();
                 };
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                row.Children.Add(new FontIcon { Glyph = "\uE723", FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new FontIcon { Glyph = "\uE723", FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrBodyFontSize"], VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(new TextBlock { Text = attachment.FileName, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(new TextBlock { Text = ComposeForm.FormatSize(attachment.Content.LongLength), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(remove);

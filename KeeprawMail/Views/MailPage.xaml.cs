@@ -159,7 +159,8 @@ namespace KeeprawMail.Views
                 Title = reports.Any(r => r.Status == AccountSyncStatus.Failed) ? "部分账号同步失败" : "同步部分成功",
                 Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 400 },
                 CloseButtonText = "知道了",
-                XamlRoot = this.XamlRoot
+                XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             try { await dialog.ShowAsync(); } catch { /* 已有对话框打开时忽略，状态栏仍显示摘要 */ }
         }
@@ -173,7 +174,8 @@ namespace KeeprawMail.Views
                 Title = "邮件操作未完成",
                 Content = new ScrollViewer { Content = new TextBlock { Text = string.Join("\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }, MaxHeight = 400 },
                 CloseButtonText = "知道了",
-                XamlRoot = this.XamlRoot
+                XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             try { await dialog.ShowAsync(); } catch { /* 已有对话框打开时状态栏仍显示摘要 */ }
         }
@@ -312,6 +314,7 @@ namespace KeeprawMail.Views
                 PrimaryButtonText = items.Any(x => x.State == Core.Sending.OutboxState.Failed) ? "全部重试" : null,
                 CloseButtonText = "关闭",
                 XamlRoot = this.XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary) await ViewModel.RetryFailedOutboxAsync();
@@ -326,6 +329,7 @@ namespace KeeprawMail.Views
                     SecondaryButtonText = "已发出，不再发送",
                     CloseButtonText = "稍后决定",
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 var choice = await confirm.ShowAsync();
                 if (choice == ContentDialogResult.None) continue;
@@ -720,9 +724,9 @@ namespace KeeprawMail.Views
         private void ShowPlainTextEmail(EmailMessage email, Grid host, BodyLoadResult load)
         {
             var panel = new StackPanel { Margin = new Thickness(24), Spacing = 10 };
-            panel.Children.Add(new TextBlock { Text = email.Subject, FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(new TextBlock { Text = $"发件人：{email.SenderName} <{email.SenderAddress}>", Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"], TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(new TextBlock { Text = $"日期：{email.FullDateTooltip}", Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemControlForegroundBaseMediumBrush"] });
+            panel.Children.Add(new TextBlock { Text = email.Subject, FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrPageTitleFontSize"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = $"发件人：{email.SenderName} <{email.SenderAddress}>", Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"], TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = $"日期：{email.FullDateTooltip}", Foreground = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["KrTextSecondaryBrush"] });
             panel.Children.Add(new TextBlock { Text = load.Content, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas") });
             if (load.Attachments.Count > 0)
             {
@@ -768,7 +772,7 @@ namespace KeeprawMail.Views
             retry.Click += async (s, e) => await LoadEmailIntoTabAsync(email, tabItem, host);
 
             var panel = new StackPanel { Margin = new Thickness(24), Spacing = 6 };
-            panel.Children.Add(new TextBlock { Text = "无法显示邮件正文", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock { Text = "无法显示邮件正文", FontSize = (double)Microsoft.UI.Xaml.Application.Current.Resources["KrSectionHeadingFontSize"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             panel.Children.Add(new TextBlock { Text = $"失败阶段：{stage}", TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
             panel.Children.Add(new TextBlock { Text = "点击“重试”会重新从服务器下载正文；也可以关闭此标签页后重新打开邮件。", TextWrapping = TextWrapping.Wrap, Opacity = 0.7 });
@@ -1025,6 +1029,7 @@ namespace KeeprawMail.Views
                     PrimaryButtonText = "移动",
                     CloseButtonText = "取消",
                     XamlRoot = this.XamlRoot,
+                    RequestedTheme = ActualTheme,
                 };
                 dialog.PrimaryButtonClick += (s, args) =>
                 {
