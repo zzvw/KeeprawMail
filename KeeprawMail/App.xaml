@@ -43,6 +43,63 @@
                 <Setter Property="MinHeight" Value="0"/>
                 <Setter Property="FontSize" Value="{StaticResource KrCaptionFontSize}"/>
             </Style>
+
+            <!-- 主按钮（写邮件、发送、添加账号…）和开关“开”的底色：浅色、深色主题都用同一个中灰，字用同一个浅色。
+                 主题里深色模式的主按钮接近白色，太亮；这里在程序里盖掉对应的资源，不改主题文件。 -->
+            <Color x:Key="AppPrimaryFillColor">#4a4e47</Color>
+            <Color x:Key="AppOnPrimaryFillColor">#f5f4ef</Color>
+            <SolidColorBrush x:Key="AppPrimaryFillBrush" Color="{StaticResource AppPrimaryFillColor}"/>
+            <SolidColorBrush x:Key="AppPrimaryFillHoverBrush" Color="{StaticResource AppPrimaryFillColor}" Opacity="0.9"/>
+            <SolidColorBrush x:Key="AppPrimaryFillPressedBrush" Color="{StaticResource AppPrimaryFillColor}" Opacity="0.8"/>
+            <SolidColorBrush x:Key="AppOnPrimaryFillBrush" Color="{StaticResource AppOnPrimaryFillColor}"/>
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="AppPrimaryFillBrush"/>
+            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="AppPrimaryFillHoverBrush"/>
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="AppPrimaryFillPressedBrush"/>
+            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="AppPrimaryFillBrush"/>
+            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="AppPrimaryFillHoverBrush"/>
+            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="AppPrimaryFillPressedBrush"/>
+            <StaticResource x:Key="AccentButtonForeground" ResourceKey="AppOnPrimaryFillBrush"/>
+            <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="AppOnPrimaryFillBrush"/>
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="AppOnPrimaryFillBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="AppPrimaryFillBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="AppPrimaryFillHoverBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="AppPrimaryFillPressedBrush"/>
+            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="AppPrimaryFillBrush"/>
+            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AppPrimaryFillHoverBrush"/>
+            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AppPrimaryFillPressedBrush"/>
+            <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="AppOnPrimaryFillBrush"/>
+            <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="AppOnPrimaryFillBrush"/>
+            <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="AppOnPrimaryFillBrush"/>
+
+            <!-- 工具栏里没有边框的按钮：回复 / 全部回复 / 转发这种带字的 -->
+            <Style x:Key="ToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource KrButtonStyle}">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="Height" Value="{StaticResource KrSpace8}"/>
+                <Setter Property="Padding" Value="8,0"/>
+                <Setter Property="FontWeight" Value="Normal"/>
+                <Setter Property="CornerRadius" Value="{StaticResource KrRadiusSm}"/>
+            </Style>
+
+            <!-- 工具栏里只有图标的按钮：归档、删除、附件、丢弃… 名称放在鼠标提示里 -->
+            <Style x:Key="ToolbarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+                <Setter Property="Width" Value="{StaticResource KrSpace8}"/>
+                <Setter Property="Padding" Value="0"/>
+            </Style>
+
+            <!-- 一行里靠右的文字按钮：抄送 / 密送，账号行的更换密码 / 下载范围… -->
+            <Style x:Key="RowTextButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+                <Setter Property="Height" Value="{StaticResource KrControlCompact}"/>
+                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="Foreground" Value="{ThemeResource KrTextSecondaryBrush}"/>
+            </Style>
+
+            <!-- 邮件列表上方“全部 / 未读 / 星标 / 有附件”的一格 -->
+            <Style x:Key="SegmentButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="CornerRadius" Value="0"/>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

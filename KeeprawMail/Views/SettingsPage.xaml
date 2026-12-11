@@ -9,101 +9,113 @@
     mc:Ignorable="d">
 
     <Page.Resources>
-        <!-- 一组设置放在一张卡片里：每个设置占一行（左边名称和说明，右边控件），行与行之间一条分隔线 -->
-        <Style x:Key="SettingsGroupCardStyle" TargetType="Border" BasedOn="{StaticResource KrCardStyle}">
-            <Setter Property="Padding" Value="0"/>
-        </Style>
+        <!-- 设置页没有卡片：每个设置占一行（左边名称和说明，右边控件），每行下面一条线；一组设置上面一行小字标题 -->
         <Style x:Key="SettingsRowStyle" TargetType="Grid">
-            <Setter Property="Padding" Value="16,12,16,12"/>
+            <Setter Property="Padding" Value="0,10,0,10"/>
             <Setter Property="ColumnSpacing" Value="{StaticResource KrSpace4}"/>
-            <Setter Property="MinHeight" Value="56"/>
+            <Setter Property="MinHeight" Value="{StaticResource KrSpace12}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource KrDividerBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
         </Style>
-        <Style x:Key="SettingsDividerStyle" TargetType="Border">
-            <Setter Property="Height" Value="1"/>
-            <Setter Property="Background" Value="{ThemeResource KrDividerBrush}"/>
+        <Style x:Key="SettingsGroupHeaderStyle" TargetType="Border">
+            <Setter Property="Padding" Value="0,20,0,6"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource KrDividerBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
         </Style>
         <Style x:Key="SettingsPageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource KrPageTitleStyle}"/>
-        <Style x:Key="SettingsPageIntroStyle" TargetType="TextBlock" BasedOn="{StaticResource KrBodyStyle}">
+        <Style x:Key="SettingsPageIntroStyle" TargetType="TextBlock" BasedOn="{StaticResource KrLabelStyle}">
+            <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="Foreground" Value="{ThemeResource KrTextSecondaryBrush}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="Margin" Value="0,4,0,0"/>
-        </Style>
-        <Style x:Key="SettingsGroupTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource KrCardTitleStyle}">
-            <Setter Property="Margin" Value="0,24,0,8"/>
         </Style>
         <Style x:Key="SettingsRowTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource KrBodyStyle}"/>
         <Style x:Key="SettingsHintStyle" TargetType="TextBlock" BasedOn="{StaticResource KrCaptionStyle}">
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="Margin" Value="0,2,0,0"/>
         </Style>
-        <Style x:Key="SettingsSwitchStyle" TargetType="ToggleSwitch">
-            <Setter Property="OnContent" Value="开"/>
-            <Setter Property="OffContent" Value="关"/>
-            <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
-        </Style>
     </Page.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220"/>
+            <!-- 和邮件页的导航栏一样宽（宽度在代码里按保存的分栏宽度设置） -->
+            <ColumnDefinition x:Name="CategoryColumn" Width="264"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- 左侧分类 -->
-        <StackPanel Grid.Column="0" Padding="8,24,4,8" Spacing="{StaticResource KrSpace2}">
-            <TextBlock Text="设置" Style="{StaticResource KrSectionHeadingStyle}" Margin="12,0,0,8"/>
-            <ListView x:Name="CategoryList" SelectionMode="Single" SelectionChanged="CategoryList_SelectionChanged">
-                <ListViewItem Tag="General">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE713;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="常规"/>
-                    </StackPanel>
-                </ListViewItem>
-                <ListViewItem Tag="Accounts">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE77B;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="账号"/>
-                    </StackPanel>
-                </ListViewItem>
-                <ListViewItem Tag="Proxy">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE774;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="网络代理"/>
-                    </StackPanel>
-                </ListViewItem>
-                <ListViewItem Tag="Plugins">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xEA86;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="插件与 MCP"/>
-                    </StackPanel>
-                </ListViewItem>
-                <ListViewItem Tag="Data">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="备份与数据"/>
-                    </StackPanel>
-                </ListViewItem>
-                <ListViewItem Tag="About">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <FontIcon Glyph="&#xE946;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                        <TextBlock Text="关于"/>
-                    </StackPanel>
-                </ListViewItem>
+        <!-- 左侧分类：最上面一行“← 设置”点了回到邮件；这一行的其余部分用来拖动窗口 -->
+        <Grid Grid.Column="0" Padding="8,0,8,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Button x:Name="BackButton" Style="{StaticResource ToolbarButtonStyle}" VerticalAlignment="Center"
+                    ToolTipService.ToolTip="返回邮件" Click="BackButton_Click">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xE72B;" FontSize="{StaticResource KrBodyFontSize}"/>
+                    <TextBlock Text="设置" Style="{StaticResource KrLabelStyle}"/>
+                </StackPanel>
+            </Button>
+            <ListView x:Name="CategoryList" Grid.Row="1" SelectionMode="Single" SelectionChanged="CategoryList_SelectionChanged">
+                    <ListViewItem Tag="General">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE713;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="常规" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem Tag="Accounts">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE77B;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="账号" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem Tag="Proxy">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE774;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="网络代理" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem Tag="Plugins">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xEA86;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="插件与 MCP" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem Tag="Data">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="备份与数据" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem Tag="About">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE946;" FontSize="{StaticResource KrBodyFontSize}"/>
+                            <TextBlock Text="关于" FontSize="{StaticResource KrLabelFontSize}"/>
+                        </StackPanel>
+                    </ListViewItem>
             </ListView>
-        </StackPanel>
+        </Grid>
 
-        <!-- 右侧内容：一次只显示一个分类。内容最宽 720，窗口更宽时居中 -->
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-            <Grid Padding="32,24,32,32" MaxWidth="784">
+        <!-- 右侧内容：白底，紧挨着分类栏靠左排，最宽 680；顶上让出 40（窗口按钮和拖动区域）。一次只显示一个分类 -->
+        <Border Grid.Column="1"
+                Background="{ThemeResource KrSurfaceElevatedBrush}"
+                BorderBrush="{ThemeResource KrBorderBrush}"
+                BorderThickness="1,0,0,0">
+            <ScrollViewer Margin="0,40,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                <!-- 第一列最宽 760（内容 680 加两边留白），窗口更宽时多出来的地方空着，内容就一直靠左、各分类一样宽 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MaxWidth="760"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                <Grid Padding="40,8,40,32">
 
-                <StackPanel x:Name="GeneralSection">
-                    <TextBlock Text="常规" Style="{StaticResource SettingsPageTitleStyle}"/>
-                    <TextBlock Text="外观、通知和收信方式。改动立即生效。" Style="{StaticResource SettingsPageIntroStyle}"/>
-
-                    <TextBlock Text="外观" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
+                    <StackPanel x:Name="GeneralSection">
+                        <TextBlock Text="常规" Style="{StaticResource SettingsPageTitleStyle}"/>
+                        <TextBlock Text="改动立即生效。" Style="{StaticResource SettingsPageIntroStyle}"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="外观" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
                         <Grid Style="{StaticResource SettingsRowStyle}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -113,273 +125,288 @@
                                 <TextBlock Text="深色模式" Style="{StaticResource SettingsRowTitleStyle}"/>
                                 <TextBlock Text="窗口和邮件正文都变成深色。" Style="{StaticResource SettingsHintStyle}"/>
                             </StackPanel>
-                            <ToggleSwitch x:Name="DarkModeToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="DarkModeToggle_Toggled"/>
+                            <ToggleSwitch x:Name="DarkModeToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="DarkModeToggle_Toggled"/>
                         </Grid>
-                    </Border>
-
-                    <TextBlock Text="通知与后台" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="新邮件通知" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="收到新邮件时在屏幕右下角提醒。" Style="{StaticResource SettingsHintStyle}"/>
-                                    <TextBlock x:Name="NotificationErrorText"
-                                               Foreground="{ThemeResource KrErrorBrush}"
-                                               Style="{StaticResource SettingsHintStyle}"
-                                               Visibility="Collapsed"/>
-                                </StackPanel>
-                                <ToggleSwitch x:Name="NotificationsToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="NotificationsToggle_Toggled"/>
-                            </Grid>
-                            <Border Style="{StaticResource SettingsDividerStyle}"/>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="关闭窗口时留在系统托盘" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="窗口关掉后继续收信。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <ToggleSwitch x:Name="CloseToTrayToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="CloseToTrayToggle_Toggled"/>
-                            </Grid>
-                            <Border Style="{StaticResource SettingsDividerStyle}"/>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="开机自动启动" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="登录 Windows 后自动打开。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <ToggleSwitch x:Name="StartupToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="StartupToggle_Toggled"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="邮件列表与收信" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="按会话合并邮件列表" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="同一个话题的来回邮件在列表里合成一行。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <ToggleSwitch x:Name="ConversationGroupingToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="ConversationGroupingToggle_Toggled"/>
-                            </Grid>
-                            <Border Style="{StaticResource SettingsDividerStyle}"/>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="每隔几分钟收一次信" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="大多数邮箱有新邮件会立刻送达，不受这个时间影响；只有不支持即时推送的邮箱才按这个间隔检查。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
-                                    <NumberBox x:Name="PollMinutesNumberBox" Minimum="1" Maximum="120" SpinButtonPlacementMode="Inline" Width="140"/>
-                                    <Button Content="保存" Click="SavePollInterval_Click"/>
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel x:Name="AccountsSection" Visibility="Collapsed">
-                    <Grid ColumnSpacing="{StaticResource KrSpace4}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock Text="账号" Style="{StaticResource SettingsPageTitleStyle}"/>
-                            <TextBlock Text="点开一个账号，可以改登录信息、下载范围、显示名和签名、代理，或者删除它。" Style="{StaticResource SettingsPageIntroStyle}"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" VerticalAlignment="Top" Style="{StaticResource KrPrimaryButtonStyle}" Click="AddAccount_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
-                                <FontIcon Glyph="&#xE710;" FontSize="{StaticResource KrCaptionFontSize}"/>
-                                <TextBlock Text="添加账号"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="通知与后台" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="新邮件通知" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="收到新邮件时在屏幕右下角提醒。" Style="{StaticResource SettingsHintStyle}"/>
+                                <TextBlock x:Name="NotificationErrorText"
+                                           Foreground="{ThemeResource KrErrorBrush}"
+                                           Style="{StaticResource SettingsHintStyle}"
+                                           Visibility="Collapsed"/>
                             </StackPanel>
-                        </Button>
-                    </Grid>
+                            <ToggleSwitch x:Name="NotificationsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="NotificationsToggle_Toggled"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="关闭窗口时留在系统托盘" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="窗口关掉后继续收信。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="CloseToTrayToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="CloseToTrayToggle_Toggled"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="开机自动启动" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="登录 Windows 后自动打开。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="StartupToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="StartupToggle_Toggled"/>
+                        </Grid>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="邮件列表与收信" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="按会话合并邮件列表" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="同一个话题的来回邮件在列表里合成一行。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="ConversationGroupingToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="ConversationGroupingToggle_Toggled"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="收信间隔" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="只对不支持即时推送的邮箱起作用；选了就生效。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="PollMinutesComboBox" Grid.Column="1" MinWidth="112" VerticalAlignment="Center" SelectionChanged="PollMinutesComboBox_SelectionChanged"/>
+                        </Grid>
+                    </StackPanel>
 
-                    <Border x:Name="AccountsEmptyState" Style="{StaticResource KrCardStyle}" Margin="0,24,0,0" Visibility="Collapsed">
-                        <StackPanel Style="{StaticResource KrEmptyStateStyle}">
+                    <StackPanel x:Name="AccountsSection" Visibility="Collapsed">
+                        <Grid ColumnSpacing="{StaticResource KrSpace4}" Padding="0,0,0,12"
+                              BorderBrush="{ThemeResource KrDividerBrush}" BorderThickness="0,0,0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="账号" Style="{StaticResource SettingsPageTitleStyle}"/>
+                                <TextBlock x:Name="AccountsCountText" Style="{StaticResource SettingsPageIntroStyle}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Style="{StaticResource KrPrimaryButtonStyle}" Click="AddAccount_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
+                                    <FontIcon Glyph="&#xE710;" FontSize="{StaticResource KrCaptionFontSize}"/>
+                                    <TextBlock Text="添加账号"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <StackPanel x:Name="AccountsEmptyState" Style="{StaticResource KrEmptyStateStyle}" Margin="0,48,0,0" Visibility="Collapsed">
                             <FontIcon Glyph="&#xE715;" FontSize="32" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
                             <TextBlock Text="还没有邮箱账号" Style="{StaticResource KrCardTitleStyle}" HorizontalAlignment="Center"/>
                             <TextBlock Text="添加一个邮箱，就可以在这里收信和写信。支持 QQ 邮箱、163、Gmail、Outlook 等。" Style="{StaticResource KrCaptionStyle}" TextWrapping="Wrap" TextAlignment="Center"/>
                             <Button Content="添加账号" Style="{StaticResource KrPrimaryButtonStyle}" HorizontalAlignment="Center" Click="AddAccount_Click"/>
                         </StackPanel>
-                    </Border>
 
-                    <ListView x:Name="AccountsListView"
-                              Margin="0,24,0,0"
-                              SelectionMode="None"
-                              IsItemClickEnabled="False"
-                              ScrollViewer.VerticalScrollMode="Disabled"
-                              ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                                <Setter Property="Padding" Value="0"/>
-                                <Setter Property="Margin" Value="0,0,0,8"/>
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:AccountProfile">
-                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                    <Expander.Header>
-                                        <Grid ColumnSpacing="12" Padding="0,12,0,12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="{StaticResource KrSpace10}" Height="{StaticResource KrSpace10}" CornerRadius="20"
-                                                    Background="{ThemeResource KrSurfaceSecondaryBrush}" VerticalAlignment="Center">
-                                                <FontIcon Glyph="&#xE715;" FontSize="{StaticResource KrCardTitleFontSize}"/>
-                                            </Border>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Email}" Style="{StaticResource KrCardTitleStyle}"/>
-                                                <TextBlock Text="{x:Bind AccountSummary}" Style="{StaticResource SettingsHintStyle}"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Expander.Header>
-                                    <Grid ColumnSpacing="{StaticResource KrSpace2}">
+                        <!-- 每个账号一行：头像、地址、一行状态；能做的事直接排在右边 -->
+                        <ItemsControl x:Name="AccountsListView">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:AccountProfile">
+                                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnSpacing="{StaticResource KrSpace3}">
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
-                                            <Button Content="重新登录"
+                                        <Grid Width="{StaticResource KrSpace8}" Height="{StaticResource KrSpace8}" VerticalAlignment="Center">
+                                            <Ellipse Fill="{ThemeResource KrSurfaceSecondaryBrush}"/>
+                                            <TextBlock Text="{x:Bind AvatarInitial}" Style="{StaticResource KrLabelStyle}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Email}" Style="{StaticResource SettingsRowTitleStyle}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{x:Bind AccountSummary}" Style="{StaticResource SettingsHintStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="{StaticResource KrSpace1}" VerticalAlignment="Center">
+                                            <Button Content="重新登录" Style="{StaticResource RowTextButtonStyle}"
                                                     ToolTipService.ToolTip="登录失效时，在浏览器里重新登录这个账号。账号和本机邮件都保留。"
                                                     Visibility="{x:Bind IsOAuth}" Click="ReauthorizeAccount_Click" Tag="{x:Bind Id}"/>
-                                            <Button Content="更换密码"
+                                            <Button Content="更换密码" Style="{StaticResource RowTextButtonStyle}"
                                                     ToolTipService.ToolTip="密码或授权码改了、或者从备份恢复之后，在这里重新输入。"
                                                     Visibility="{x:Bind IsPassword}" Click="EnterCredential_Click" Tag="{x:Bind Id}"/>
-                                            <Button Content="下载范围"
+                                            <Button Content="下载范围" Style="{StaticResource RowTextButtonStyle}"
                                                     ToolTipService.ToolTip="下载全部邮件还是只下载最近一段时间的，以及大邮件怎么处理。"
                                                     Click="EditDownloadPolicy_Click" Tag="{x:Bind Id}"/>
-                                            <Button Content="显示名和签名"
+                                            <Button Content="签名" Style="{StaticResource RowTextButtonStyle}"
                                                     ToolTipService.ToolTip="别人收到你的邮件时看到的名字，以及写信时自动加上的签名。"
                                                     Click="EditIdentity_Click" Tag="{x:Bind Id}"/>
-                                            <Button Content="代理"
+                                            <Button Content="代理" Style="{StaticResource RowTextButtonStyle}"
                                                     ToolTipService.ToolTip="让这个账号单独用一个代理，或者跟随“网络代理”里的设置。"
                                                     Click="EditAccountProxy_Click" Tag="{x:Bind Id}"/>
+                                            <Button Content="删除" Style="{StaticResource RowTextButtonStyle}" Foreground="{ThemeResource KrErrorBrush}"
+                                                    ToolTipService.ToolTip="删除这个账号"
+                                                    Click="DeleteAccount_Click" Tag="{x:Bind Id}">
+                                                <Button.Resources>
+                                                    <ResourceDictionary>
+                                                        <ResourceDictionary.ThemeDictionaries>
+                                                            <ResourceDictionary x:Key="Light">
+                                                                <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="KrErrorBrush"/>
+                                                                <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="KrErrorBrush"/>
+                                                            </ResourceDictionary>
+                                                            <ResourceDictionary x:Key="Dark">
+                                                                <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="KrErrorBrush"/>
+                                                                <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="KrErrorBrush"/>
+                                                            </ResourceDictionary>
+                                                        </ResourceDictionary.ThemeDictionaries>
+                                                    </ResourceDictionary>
+                                                </Button.Resources>
+                                            </Button>
                                         </StackPanel>
-                                        <Button Grid.Column="1" Content="删除账号" Style="{StaticResource KrDangerButtonStyle}"
-                                                Click="DeleteAccount_Click" Tag="{x:Bind Id}"/>
                                     </Grid>
-                                </Expander>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
 
-                <StackPanel x:Name="ProxySection" Visibility="Collapsed">
-                    <TextBlock Text="网络代理" Style="{StaticResource SettingsPageTitleStyle}"/>
-                    <TextBlock Text="直接连不上邮箱（比如 Gmail）时，可以让收发邮件走代理。所有账号默认用这里的设置，单个账号可以在“账号”里另外设。" Style="{StaticResource SettingsPageIntroStyle}"/>
-                    <Border Style="{StaticResource KrCardStyle}" Margin="0,24,0,0">
-                        <StackPanel Spacing="{StaticResource KrSpace4}">
-                            <ComboBox x:Name="ProxyTypeComboBox" Header="代理类型" SelectionChanged="ProxyType_Changed" HorizontalAlignment="Stretch">
+                    <StackPanel x:Name="ProxySection" Visibility="Collapsed">
+                        <TextBlock Text="网络代理" Style="{StaticResource SettingsPageTitleStyle}"/>
+                        <TextBlock Text="直接连不上邮箱（比如 Gmail）时，可以让收发邮件走代理。所有账号默认用这里的设置，单个账号可以在“账号”里另外设。" Style="{StaticResource SettingsPageIntroStyle}"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="代理服务器" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="代理类型" Style="{StaticResource SettingsRowTitleStyle}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="ProxyTypeComboBox" Grid.Column="1" Width="240" VerticalAlignment="Center" SelectionChanged="ProxyType_Changed">
                                 <ComboBoxItem Content="不使用代理（直接连接）" Tag="NONE" IsSelected="True"/>
                                 <ComboBoxItem Content="HTTP" Tag="HTTP"/>
                                 <ComboBoxItem Content="SOCKS5" Tag="SOCKS5"/>
                             </ComboBox>
-                            <Grid ColumnSpacing="{StaticResource KrSpace3}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="160"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="ProxyHostTextBox" Header="地址" PlaceholderText="127.0.0.1"/>
-                                <NumberBox x:Name="ProxyPortNumberBox" Grid.Column="1" Header="端口" Value="7890" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Inline"/>
-                            </Grid>
-                            <Grid ColumnSpacing="{StaticResource KrSpace3}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="ProxyUsernameTextBox" Header="用户名（没有就留空）"/>
-                                <PasswordBox x:Name="ProxyPasswordBox" Grid.Column="1" Header="密码（没有就留空）"/>
-                            </Grid>
-                            <TextBlock Text="地址和端口在代理软件的设置里能找到，常见的是 127.0.0.1 和 7890。密码加密保存在本机。" Style="{StaticResource SettingsHintStyle}"/>
-                            <Button Content="保存" Click="SaveProxy_Click" Style="{StaticResource KrPrimaryButtonStyle}" HorizontalAlignment="Right" MinWidth="96"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="地址" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="在代理软件的设置里能找到，常见的是 127.0.0.1。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <TextBox x:Name="ProxyHostTextBox" Grid.Column="1" Width="240" VerticalAlignment="Center" PlaceholderText="127.0.0.1"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="端口" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="常见的是 7890。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <NumberBox x:Name="ProxyPortNumberBox" Grid.Column="1" Width="240" VerticalAlignment="Center" Value="7890" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Inline"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="用户名" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="没有就留空。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <TextBox x:Name="ProxyUsernameTextBox" Grid.Column="1" Width="240" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="密码" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="没有就留空。加密保存在本机。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <PasswordBox x:Name="ProxyPasswordBox" Grid.Column="1" Width="240" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Button Content="保存" Click="SaveProxy_Click" Style="{StaticResource KrPrimaryButtonStyle}" HorizontalAlignment="Right" MinWidth="96" Margin="0,16,0,0"/>
+                    </StackPanel>
 
-                <StackPanel x:Name="PluginsSection" Visibility="Collapsed">
-                    <TextBlock Text="插件与 MCP" Style="{StaticResource SettingsPageTitleStyle}"/>
-                    <TextBlock Text="让别的程序读取或处理你的邮件。两样默认都是关的，不用就不必打开。" Style="{StaticResource SettingsPageIntroStyle}"/>
+                    <StackPanel x:Name="PluginsSection" Visibility="Collapsed">
+                        <TextBlock Text="插件与 MCP" Style="{StaticResource SettingsPageTitleStyle}"/>
+                        <TextBlock Text="让别的程序读取或处理你的邮件。两样默认都是关的，不用就不必打开。" Style="{StaticResource SettingsPageIntroStyle}"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="MCP" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <TextBlock Text="让 Claude Desktop、Cursor 这类 AI 软件读取你允许的邮件。对方拿到邮件后可能会传到它自己的服务器，这一步本程序管不了；能搜索正文，就等于能看到正文。"
+                                   Style="{StaticResource SettingsHintStyle}" Margin="0,8,0,0"/>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="启用本机 MCP 服务" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="只在这台电脑上用，不开放任何网络端口。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="McpToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" HorizontalAlignment="Right" Toggled="McpToggle_Toggled"/>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="连接配置" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="每个 AI 软件用一份配置（profile），分别决定它能看哪些账号、能做什么。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                                <Button Content="新建 MCP profile" Style="{StaticResource KrCompactButtonStyle}" Click="CreateMcpProfile_Click"/>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel x:Name="McpProfilesPanel" Spacing="{StaticResource KrSpace2}" Padding="0,8,0,0"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="插件" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <TextBlock Text="插件是单独运行的程序，本程序限制不了它在电脑上做别的事，所以只装你信得过的。本程序自己不带 AI；不装、不启用插件，就不会有任何 AI 请求。"
+                                   Style="{StaticResource SettingsHintStyle}" Margin="0,8,0,0"/>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="已安装的插件" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="选择插件所在的文件夹来安装。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                                <Button Content="从文件夹安装插件" Style="{StaticResource KrCompactButtonStyle}" Click="InstallPlugin_Click"/>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel x:Name="PluginsPanel" Spacing="{StaticResource KrSpace2}" Padding="0,8,0,0"/>
+                    </StackPanel>
 
-                    <TextBlock Text="MCP" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <TextBlock Text="让 Claude Desktop、Cursor 这类 AI 软件读取你允许的邮件。对方拿到邮件后可能会传到它自己的服务器，这一步本程序管不了；能搜索正文，就等于能看到正文。"
-                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="启用本机 MCP 服务" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="只在这台电脑上用，不开放任何网络端口。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <ToggleSwitch x:Name="McpToggle" Grid.Column="1" Style="{StaticResource SettingsSwitchStyle}" Toggled="McpToggle_Toggled"/>
-                            </Grid>
-                            <Border Style="{StaticResource SettingsDividerStyle}"/>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="连接配置" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="每个 AI 软件用一份配置（profile），分别决定它能看哪些账号、能做什么。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <Button Grid.Column="1" Content="新建 MCP profile" VerticalAlignment="Center" Click="CreateMcpProfile_Click"/>
-                            </Grid>
-                            <StackPanel x:Name="McpProfilesPanel" Spacing="{StaticResource KrSpace2}" Padding="16,0,16,16"/>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="插件" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <TextBlock Text="插件是单独运行的程序，本程序限制不了它在电脑上做别的事，所以只装你信得过的。本程序自己不带 AI；不装、不启用插件，就不会有任何 AI 请求。"
-                               Style="{StaticResource SettingsHintStyle}" Margin="0,0,0,8"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="已安装的插件" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="选择插件所在的文件夹来安装。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <Button Grid.Column="1" Content="从文件夹安装插件" VerticalAlignment="Center" Click="InstallPlugin_Click"/>
-                            </Grid>
-                            <StackPanel x:Name="PluginsPanel" Spacing="{StaticResource KrSpace2}" Padding="16,0,16,16"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel x:Name="DataSection" Visibility="Collapsed">
-                    <TextBlock Text="备份与数据" Style="{StaticResource SettingsPageTitleStyle}"/>
-                    <TextBlock Text="邮件和设置都存在这台电脑上。可以换存放位置、做备份，或者导入导出邮件文件。" Style="{StaticResource SettingsPageIntroStyle}"/>
-
-                    <TextBlock Text="存放位置" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
+                    <StackPanel x:Name="DataSection" Visibility="Collapsed">
+                        <TextBlock Text="备份与数据" Style="{StaticResource SettingsPageTitleStyle}"/>
+                        <TextBlock Text="邮件和设置都存在这台电脑上。可以换存放位置、做备份，或者导入导出邮件文件。" Style="{StaticResource SettingsPageIntroStyle}"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="存放位置" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
                         <Grid Style="{StaticResource SettingsRowStyle}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -390,60 +417,65 @@
                                 <TextBlock x:Name="DataDirectoryText" Style="{StaticResource SettingsHintStyle}" IsTextSelectionEnabled="True"/>
                                 <TextBlock Text="换位置后需要重新打开程序。" Style="{StaticResource SettingsHintStyle}"/>
                             </StackPanel>
-                            <Button Grid.Column="1" Content="更改数据目录" VerticalAlignment="Center" Click="MoveDataDirectory_Click"/>
-                        </Grid>
-                    </Border>
-
-                    <TextBlock Text="备份与邮件文件" Style="{StaticResource SettingsGroupTitleStyle}"/>
-                    <Border Style="{StaticResource SettingsGroupCardStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="备份" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="把账号、邮件和设置导出到一个文件夹，或者从备份文件夹恢复。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
-                                    <Button Content="导出备份" Click="ExportBackup_Click"/>
-                                    <Button Content="从备份恢复" Click="ImportBackup_Click"/>
-                                </StackPanel>
-                            </Grid>
-                            <Border Style="{StaticResource SettingsDividerStyle}"/>
-                            <Grid Style="{StaticResource SettingsRowStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="邮件文件" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                    <TextBlock Text="导入 .eml / mbox 文件，或者把一个文件夹里的邮件导出。" Style="{StaticResource SettingsHintStyle}"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
-                                    <Button Content="导入 .eml / mbox" Click="ImportMailFiles_Click"/>
-                                    <Button Content="导出文件夹" Click="ExportMailbox_Click"/>
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel x:Name="AboutSection" Visibility="Collapsed">
-                    <TextBlock Text="关于" Style="{StaticResource SettingsPageTitleStyle}"/>
-                    <Border Style="{StaticResource KrCardStyle}" Margin="0,24,0,0">
-                        <StackPanel Spacing="{StaticResource KrSpace3}">
-                            <Image x:Name="AboutLogo" Height="24" HorizontalAlignment="Left" Stretch="Uniform"/>
-                            <StackPanel Spacing="{StaticResource KrSpace1}">
-                                <TextBlock Text="Keepraw Mail" Style="{StaticResource KrCardTitleStyle}"/>
-                                <TextBlock Text="版本 0.1.0" Style="{StaticResource KrCaptionStyle}"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                                <Button Content="更改数据目录" Style="{StaticResource KrCompactButtonStyle}" Click="MoveDataDirectory_Click"/>
                             </StackPanel>
-                            <TextBlock Text="本地优先的 Windows 邮件客户端。邮件保存在本机，不需要注册账号，不上传任何数据。" Style="{StaticResource KrBodyStyle}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Grid>
-        </ScrollViewer>
+                        </Grid>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="备份与邮件文件" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="备份" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="把账号、邮件和设置导出到一个文件夹，或者从备份文件夹恢复。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                                <Button Content="导出备份" Style="{StaticResource KrCompactButtonStyle}" Click="ExportBackup_Click"/>
+                                <Button Content="从备份恢复" Style="{StaticResource KrCompactButtonStyle}" Click="ImportBackup_Click"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="邮件文件" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="导入 .eml / mbox 文件，或者把一个文件夹里的邮件导出。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center">
+                                <Button Content="导入 .eml / mbox" Style="{StaticResource KrCompactButtonStyle}" Click="ImportMailFiles_Click"/>
+                                <Button Content="导出文件夹" Style="{StaticResource KrCompactButtonStyle}" Click="ExportMailbox_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel x:Name="AboutSection" Visibility="Collapsed">
+                        <TextBlock Text="关于" Style="{StaticResource SettingsPageTitleStyle}"/>
+                        <Image x:Name="AboutLogo" Height="24" HorizontalAlignment="Left" Stretch="Uniform" Margin="0,20,0,4"/>
+                        <Border Style="{StaticResource SettingsGroupHeaderStyle}">
+                            <TextBlock Text="本程序" Style="{StaticResource KrCaptionStyle}"/>
+                        </Border>
+                        <Grid Style="{StaticResource SettingsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Keepraw Mail" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                <TextBlock Text="本地优先的 Windows 邮件客户端。邮件保存在本机，不需要注册账号，不上传任何数据。" Style="{StaticResource SettingsHintStyle}"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="版本 0.1.0" Style="{StaticResource KrCaptionStyle}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+
+                </Grid>
+                </Grid>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </Page>

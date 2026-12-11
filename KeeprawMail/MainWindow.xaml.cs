@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using KeeprawMail.ViewModels;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace KeeprawMail
 {
@@ -14,6 +16,7 @@ namespace KeeprawMail
         private int _trayUnreadCount;
         private bool _closeToTray = App.InitialCloseToTray;
         private bool _forceClose;
+        private Windows.Graphics.RectInt32[] _clickableRects = Array.Empty<Windows.Graphics.RectInt32>();
         private readonly Microsoft.UI.Xaml.Media.Imaging.SvgImageSource _lightLogo = new(new Uri("ms-appx:///Assets/Keepraw/keepraw-lockup-light.svg"));
         private readonly Microsoft.UI.Xaml.Media.Imaging.SvgImageSource _darkLogo = new(new Uri("ms-appx:///Assets/Keepraw/keepraw-lockup-dark.svg"));
 
@@ -40,10 +43,8 @@ namespace KeeprawMail
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
             RootGrid.ActualThemeChanged += (_, _) => ApplyTitleBarTheme();
-            AppTitleBar.Loaded += (_, _) => { ApplyTitleBarTheme(); UpdateTitleBarClickableRegions(); };
-            AppTitleBar.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
-            TitleBarButtons.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
-            SearchHost.SizeChanged += (_, _) => UpdateTitleBarClickableRegions();
+            AppTitleBar.Loaded += (_, _) => ApplyTitleBarTheme();
+            RootGrid.LayoutUpdated += (_, _) => UpdateTitleBarClickableRegions();
 
             ContentFrame.Navigate(typeof(Views.MailPage));
             _appWindow.Closing += OnAppWindowClosing;
@@ -142,7 +143,7 @@ namespace KeeprawMail
 
         public void ShowSettings() => ContentFrame.Navigate(typeof(Views.SettingsPage));
 
-        /// <summary>标题栏里的标志和系统的最小化 / 最大化 / 关闭按钮跟着深浅色主题换。</summary>
+        /// <summary>添加账号页顶上的标志和系统的最小化 / 最大化 / 关闭按钮跟着深浅色主题换。</summary>
         private void ApplyTitleBarTheme()
         {
             var dark = RootGrid.ActualTheme == ElementTheme.Dark;
@@ -151,73 +152,47 @@ namespace KeeprawMail
         }
 
         /// <summary>
-        /// 整条标题栏默认是拖动窗口的区域，里面的按钮和搜索框点不到。
-        /// 这里把它们所在的矩形告诉系统：这两块照常接收鼠标和键盘。
+        /// AppTitleBar 那一条（窗口最上面 40 高）默认整条都是拖动窗口的区域，压在它上面的按钮、搜索框、标签点不到。
+        /// 当前页面报出自己在这一条里要点的矩形，这里告诉系统：这些矩形照常接收鼠标和键盘，其余部分拖动窗口。
+        /// 每次排版后都会走到这里，矩形没变就不重复设置。
         /// </summary>
         private void UpdateTitleBarClickableRegions()
         {
             if (AppTitleBar.XamlRoot is not { } root) return;
             var scale = root.RasterizationScale;
-            var rects = new List<Windows.Graphics.RectInt32>();
-            foreach (var element in new FrameworkElement[] { TitleBarButtons, SearchHost })
-            {
-                if (element.Visibility != Visibility.Visible || element.ActualWidth == 0) continue;
-                var bounds = element.TransformToVisual(null)
-                    .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
-                rects.Add(new Windows.Graphics.RectInt32(
-                    (int)Math.Round(bounds.X * scale),
-                    (int)Math.Round(bounds.Y * scale),
-                    (int)Math.Round(bounds.Width * scale),
-                    (int)Math.Round(bounds.Height * scale)));
-            }
-            _nonClientInput.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, rects.ToArray());
+            var bounds = new List<Windows.Foundation.Rect>();
+            if (TitleBarChrome.Visibility == Visibility.Visible)
+                bounds.Add(BackButton.TransformToVisual(null)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, BackButton.ActualWidth, BackButton.ActualHeight)));
+            if (ContentFrame.Content is Views.ITitleBarContent page)
+                bounds.AddRange(page.TitleBarClickableRects());
+            var rects = bounds.Select(b => new Windows.Graphics.RectInt32(
+                (int)Math.Round(b.X * scale),
+                (int)Math.Round(b.Y * scale),
+                (int)Math.Round(b.Width * scale),
+                (int)Math.Round(b.Height * scale))).ToArray();
+            if (rects.SequenceEqual(_clickableRects)) return;
+            _clickableRects = rects;
+            _nonClientInput.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, rects);
         }
 
-        /// <summary>搜索框和分栏按钮只在邮件页有意义；设置页、添加账号页显示返回按钮。</summary>
+        /// <summary>邮件页和设置页自己画顶上那一条；添加账号页没有，给它显示返回按钮和标志，页面往下让 40。</summary>
         private void ContentFrame_Navigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
-            var onMailPage = ContentFrame.Content is Views.MailPage;
-            var mailOnly = onMailPage ? Visibility.Visible : Visibility.Collapsed;
-            SearchHost.Visibility = mailOnly;
-            NavToggleButton.Visibility = mailOnly;
-            ListToggleButton.Visibility = mailOnly;
-            BackButton.Visibility = onMailPage ? Visibility.Collapsed : Visibility.Visible;
+            var ownsTitleBar = ContentFrame.Content is Views.ITitleBarContent;
+            TitleBarChrome.Visibility = ownsTitleBar ? Visibility.Collapsed : Visibility.Visible;
+            ContentFrame.Margin = new Thickness(0, ownsTitleBar ? 0 : AppTitleBar.Height, 0, 0);
         }
 
         private void BackButton_Click(object sender, RoutedEventArgs e) =>
             ContentFrame.Navigate(typeof(Views.MailPage));
 
-        private async void NavToggleButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (ContentFrame.Content is Views.MailPage page) await page.ToggleNavPaneAsync();
-        }
-
-        private async void ListToggleButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (ContentFrame.Content is Views.MailPage page) await page.ToggleListPaneAsync();
-        }
-
-        /// <summary>按 Enter 或点击搜索图标：在本地数据库中搜索（不连接邮件服务器）。</summary>
-        private async void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
-        {
-            try
-            {
-                await ViewModel.SubmitSearchAsync(args.QueryText);
-            }
-            catch (Exception ex)
-            {
-                // ViewModel 已处理所有已知错误；这里只是保底，避免 async void 让应用崩溃
-                Core.Sync.DiagnosticLog.Write("search", "submit crashed: " + ex.GetType().Name);
-                ViewModel.StatusMessage = "搜索失败，请重试。";
-            }
-        }
-
         /// <summary>Ctrl+E：聚焦搜索框。</summary>
         private void FocusSearch_Invoked(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender, Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
         {
-            if (SearchHost.Visibility != Visibility.Visible) return;
+            if (ContentFrame.Content is not Views.MailPage page) return;
             args.Handled = true;
-            SearchBox.Focus(FocusState.Keyboard);
+            page.FocusSearch();
         }
     }
 }

@@ -8,75 +8,28 @@
     mc:Ignorable="d">
 
     <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden" Background="{ThemeResource KrSurfaceBrush}" DataContext="{x:Bind ViewModel, Mode=OneTime}">
-        <!-- Ctrl+E：把焦点移到标题栏里的搜索框 -->
+        <!-- Ctrl+E：把焦点移到邮件列表上方的搜索框 -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="E" Invoked="FocusSearch_Invoked"/>
         </Grid.KeyboardAccelerators>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="48"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <!-- 标题栏：整条可拖动窗口；按钮和搜索框所在的区域在代码里标成可点击 -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <!-- 给系统的最小化 / 最大化 / 关闭按钮留位置 -->
-                <ColumnDefinition x:Name="CaptionButtonsColumn" Width="138"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel x:Name="TitleBarButtons" Grid.Column="0" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0" VerticalAlignment="Center">
+        <!-- 没有单独的标题栏那一行：页面占满整个窗口，页面顶上 40 高的一条同时是拖动窗口的区域。
+             这块透明的区域垫在页面下面，只用来告诉系统“这一条可以拖动”；页面里要点的东西（按钮、搜索框、标签）
+             由 MainWindow.xaml.cs 逐块告诉系统照常接收鼠标。 -->
+        <Grid x:Name="AppTitleBar" Height="40" VerticalAlignment="Top" Background="Transparent">
+            <!-- 只有添加账号页用：页面自己没有返回按钮，这里给它留一条 -->
+            <StackPanel x:Name="TitleBarChrome" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" Margin="4,0,0,0"
+                        VerticalAlignment="Center" HorizontalAlignment="Left" Visibility="Collapsed">
                 <Button x:Name="BackButton"
                         Style="{StaticResource TitleBarButtonStyle}"
-                        Visibility="Collapsed"
                         ToolTipService.ToolTip="返回邮件"
                         Click="BackButton_Click">
                     <FontIcon Glyph="&#xE72B;" FontSize="{StaticResource KrBodyFontSize}"/>
                 </Button>
-                <Button x:Name="NavToggleButton"
-                        Style="{StaticResource TitleBarButtonStyle}"
-                        ToolTipService.ToolTip="折叠 / 展开导航栏"
-                        Click="NavToggleButton_Click">
-                    <FontIcon Glyph="&#xE700;" FontSize="{StaticResource KrBodyFontSize}"/>
-                </Button>
-                <Button x:Name="ListToggleButton"
-                        Style="{StaticResource TitleBarButtonStyle}"
-                        ToolTipService.ToolTip="隐藏 / 显示邮件列表（隐藏后阅读区占满）"
-                        Click="ListToggleButton_Click">
-                    <FontIcon Glyph="&#xE89F;" FontSize="{StaticResource KrBodyFontSize}"/>
-                </Button>
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" VerticalAlignment="Center" Margin="10,0,16,0">
                 <Image x:Name="TitleBarLogo" Height="{StaticResource KrSpace6}" Width="77" AutomationProperties.Name="Keepraw"/>
                 <TextBlock Text="Mail" Style="{StaticResource KrLabelStyle}" VerticalAlignment="Center"/>
             </StackPanel>
-
-            <!-- 按 Enter 或点放大镜提交搜索；清空回到当前文件夹的普通列表。只搜索本机已同步的邮件。 -->
-            <StackPanel x:Name="SearchHost" Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <AutoSuggestBox x:Name="SearchBox"
-                                Width="420"
-                                PlaceholderText="搜索正文、主题、联系人、附件名（Ctrl+E）"
-                                QueryIcon="Find"
-                                ToolTipService.ToolTip="在本机已同步的邮件中搜索主题、发件人、收件人、抄送、完整正文和附件文件名。&#x0a;可用 in:文件夹 指定文件夹，也可按下右边的“仅当前文件夹”。"
-                                Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
-                                QuerySubmitted="SearchBox_QuerySubmitted"/>
-                <ToggleButton IsChecked="{x:Bind ViewModel.SearchOnlyCurrentFolder, Mode=TwoWay}"
-                              Height="{StaticResource KrControlHeight}"
-                              Padding="8,0"
-                              ToolTipService.ToolTip="只在当前文件夹里搜索">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="{StaticResource KrLabelFontSize}"/>
-                        <TextBlock Text="仅当前文件夹" FontSize="{StaticResource KrCaptionFontSize}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </ToggleButton>
-            </StackPanel>
         </Grid>
 
-        <Frame x:Name="ContentFrame" Grid.Row="1" FontFamily="{StaticResource KrFontUi}" Navigated="ContentFrame_Navigated"/>
+        <Frame x:Name="ContentFrame" FontFamily="{StaticResource KrFontUi}" Navigated="ContentFrame_Navigated"/>
     </Grid>
 </Window>
