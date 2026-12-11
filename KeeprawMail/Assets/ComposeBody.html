@@ -6,12 +6,13 @@
     <title>邮件正文</title>
     <!-- 这个页面只是写信页的正文编辑区。收件人、主题、附件、发送都是主程序的原生控件。 -->
     <style>
-        :root { --bg: #ffffff; --fg: #20231f; --link: #20231f; }
-        :root.dark { color-scheme: dark; --bg: #20231f; --fg: #ecebe4; --link: #ecebe4; }
+        :root { --bg: #ffffff; --fg: #20231f; --link: #20231f; --muted: #5c5f5a; }
+        :root.dark { color-scheme: dark; --bg: #20231f; --fg: #ecebe4; --link: #ecebe4; --muted: #a3a59f; }
         html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
         body { font-family: Inter, MiSans, 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; font-size: 14px; }
-        #editor { min-height: 100%; box-sizing: border-box; padding: 14px 20px; overflow-wrap: break-word; }
+        #editor { min-height: 100%; box-sizing: border-box; padding: 16px 12px; line-height: 1.6; overflow-wrap: break-word; }
         #editor:focus { outline: none; }
+        #editor:empty::before { content: '在这里写正文'; color: var(--muted); }
         #editor img { max-width: 100%; height: auto; }
         a { color: var(--link); }
     </style>

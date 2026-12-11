@@ -321,9 +321,9 @@ public class ReaderDocumentTests : IDisposable
         var html = ReaderDocument.Build("s", "n", "a@example.test", "d", HtmlBody, true, actionToken: "TOKEN", appearance: ReaderAppearance.Dark);
 
         Assert.Contains("color-scheme:dark", html);
-        Assert.Contains("--bg:#202020", html);
+        Assert.Contains("--bg:#20231f", html);
         Assert.Contains("<div class='email-content inverted'>", html);
-        Assert.Contains(".email-content.inverted { background: #dfdfdf; color: #1b1b1b; filter: invert(1) hue-rotate(180deg); }", html);
+        Assert.Contains(".email-content.inverted { background: #dde0dc; color: #1a1c19; filter: invert(1) hue-rotate(180deg); }", html);
         Assert.Contains(".email-content.inverted img, .email-content.inverted video, .email-content.inverted picture { filter: invert(1) hue-rotate(180deg); }", html);
         Assert.Contains("<a href='keepraw-colors-original:TOKEN'>按原样显示</a>", html);
         Assert.DoesNotContain("keepraw-colors-dark:", html);
@@ -373,12 +373,24 @@ public class ReaderDocumentTests : IDisposable
         var attachments = new[] { new LocalMailAttachment(0, "report.pdf", "application/pdf", 4096) };
         var html = ReaderDocument.Build("s", "Alice", "alice@example.test", "d", "<p>x</p>", true, attachments, actionToken: "TOKEN");
 
-        var color = KeeprawMail.Core.Layout.SenderAvatar.Colors[KeeprawMail.Core.Layout.SenderAvatar.ColorIndex("Alice", "alice@example.test")];
-        Assert.Contains($"<div class='avatar' style='background:{color}'>A</div>", html);
+        Assert.Contains("<div class='avatar'>A</div>", html);
         Assert.Contains("附件（1）", html);
         Assert.Contains("<span class='name'>report.pdf</span><span class='size'>4 KB</span>", html);
         Assert.Contains("keepraw-attachment-open:TOKEN-0", html);
-        Assert.Equal(KeeprawMail.Core.Layout.SenderAvatar.ColorCount, KeeprawMail.Core.Layout.SenderAvatar.Colors.Count);
+    }
+
+    [Theory]
+    [InlineData(ReaderAppearance.Light)]
+    [InlineData(ReaderAppearance.Dark)]
+    public void Page_UsesThemeColorsAndFonts_NoFluentBlueOrPerSenderColor(ReaderAppearance appearance)
+    {
+        var html = ReaderDocument.Build("s", "Alice", "alice@example.test", "d", "<p>x</p>", true, actionToken: "TOKEN", appearance: appearance);
+
+        Assert.Contains("font-family: Inter, MiSans, 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif", html);
+        Assert.Contains("a { color: var(--fg); text-decoration: underline;", html);
+        Assert.Contains(".avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--chip); color: var(--fg);", html);
+        foreach (var old in new[] { "#202020", "#60cdff", "#005fb8", "#1b1b1b", "Segoe UI", "--link" })
+            Assert.DoesNotContain(old, html, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

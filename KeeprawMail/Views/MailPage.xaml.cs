@@ -128,6 +128,7 @@ namespace KeeprawMail.Views
                     _ = reload();
             };
             EmailListView.Loaded += EmailListView_Loaded;
+            EmailTabView.SelectionChanged += (_, _) => UpdateReaderChrome();
             
             // 手动同步邮件列表 (绕过 Native AOT ItemsSource 问题)
             SyncEmailList();
@@ -197,11 +198,7 @@ namespace KeeprawMail.Views
                     if (tab.Content is Grid grid) CloseWebViews(grid);
                 }
             }
-            if (EmailTabView.TabItems.Count == 0)
-            {
-                EmailTabView.Visibility = Visibility.Collapsed;
-                PlaceholderText.Visibility = Visibility.Visible;
-            }
+            UpdateReaderChrome();
         }
 
         private void OnFolderItemsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -218,7 +215,7 @@ namespace KeeprawMail.Views
         private async void FolderListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (e.AddedItems.FirstOrDefault() is not FolderListItem item) return;
-            if (item.IsHeader)
+            if (!item.IsFolder)
             {
                 FolderListView.SelectedItem = ViewModel.SelectedFolderItem;
                 return;
@@ -497,8 +494,7 @@ namespace KeeprawMail.Views
             EmailTabView.SelectedItem = tabItem;
             _openTabs[email.Id] = tabItem;
 
-            PlaceholderText.Visibility = Visibility.Collapsed;
-            EmailTabView.Visibility = Visibility.Visible;
+            UpdateReaderChrome();
 
             await LoadEmailIntoTabAsync(email, tabItem, host);
         }
@@ -590,7 +586,7 @@ namespace KeeprawMail.Views
                     VerticalAlignment = VerticalAlignment.Stretch,
                     // 页面画出来之前的底色跟主题一致，深色下不闪白
                     DefaultBackgroundColor = dark
-                        ? Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)
+                        ? Windows.UI.Color.FromArgb(255, 0x20, 0x23, 0x1f)
                         : Microsoft.UI.Colors.White,
                 };
                 contentHost.Children.Add(webView);
@@ -926,6 +922,20 @@ namespace KeeprawMail.Views
         }
 
         /// <summary>
+        /// 阅读区上方的回复 / 归档 / 删除…只在当前标签是一封邮件时显示：没有打开任何标签、或当前是写邮件标签时都收起来。
+        /// 没有标签时显示“选择一封邮件”的占位。
+        /// </summary>
+        private void UpdateReaderChrome()
+        {
+            var hasTabs = EmailTabView.TabItems.Count > 0;
+            EmailTabView.Visibility = hasTabs ? Visibility.Visible : Visibility.Collapsed;
+            ReaderEmptyState.Visibility = hasTabs ? Visibility.Collapsed : Visibility.Visible;
+            ReaderCommandBar.Visibility = hasTabs && EmailTabView.SelectedItem is TabViewItem { Tag: not ComposeTabState }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        /// <summary>
         /// 标签页关闭事件：关闭后可重新打开同一封邮件重试。
         /// </summary>
         private void EmailTabView_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
@@ -933,12 +943,7 @@ namespace KeeprawMail.Views
             if (args.Tab is TabViewItem tabItem)
             {
                 CloseTab(tabItem);
-
-                if (sender.TabItems.Count == 0)
-                {
-                    EmailTabView.Visibility = Visibility.Collapsed;
-                    PlaceholderText.Visibility = Visibility.Visible;
-                }
+                UpdateReaderChrome();
             }
         }
 
@@ -1016,12 +1021,10 @@ namespace KeeprawMail.Views
                     return;
                 }
 
-                var list = new ListView
-                {
-                    ItemsSource = folders.Select(f => f.Name).ToList(),
-                    SelectionMode = ListViewSelectionMode.Single,
-                    MaxHeight = 360,
-                };
+                // 和左侧导航同一个顺序、同一套中文名；选中项的 Tag 是服务器上的真实名字
+                var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 360 };
+                foreach (var row in Core.Layout.MailboxNames.BuildNavigation(folders.Select(f => (f.Name, f.Role))).Where(r => r.Name != null))
+                    list.Items.Add(new ListViewItem { Content = Core.Layout.MailboxNames.DisplayPath(row.Name, row.Role), Tag = row.Name });
                 var dialog = new ContentDialog
                 {
                     Title = accountGroup.Count() == selected.Count ? "移动到文件夹" : $"移动 {accountGroup.Count()} 封邮件到文件夹",
@@ -1036,7 +1039,7 @@ namespace KeeprawMail.Views
                     if (list.SelectedItem == null) args.Cancel = true;
                 };
                 var choice = await dialog.ShowAsync();
-                if (choice != ContentDialogResult.Primary || list.SelectedItem is not string destination) return;
+                if (choice != ContentDialogResult.Primary || list.SelectedItem is not ListViewItem { Tag: string destination }) return;
                 await ViewModel.MoveMessagesAsync(accountGroup.ToList(), destination);
             }
         }
@@ -1161,8 +1164,7 @@ namespace KeeprawMail.Views
             view.AutosaveRequested += async (_, form) => await SaveServerDraftAsync(state, form);
             EmailTabView.TabItems.Add(tabItem);
             EmailTabView.SelectedItem = tabItem;
-            PlaceholderText.Visibility = Visibility.Collapsed;
-            EmailTabView.Visibility = Visibility.Visible;
+            UpdateReaderChrome();
             EmailTabView.UpdateLayout();
 
             try
@@ -1205,11 +1207,7 @@ namespace KeeprawMail.Views
         private void CloseComposeTab(TabViewItem tabItem)
         {
             EmailTabView.TabItems.Remove(tabItem);
-            if (EmailTabView.TabItems.Count == 0)
-            {
-                EmailTabView.Visibility = Visibility.Collapsed;
-                PlaceholderText.Visibility = Visibility.Visible;
-            }
+            UpdateReaderChrome();
         }
 
         private AccountProfile? AccountFor(ComposeTabState state) =>

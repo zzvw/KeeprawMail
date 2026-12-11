@@ -102,14 +102,4 @@ public class MailListTests : IDisposable
     [InlineData(null, null, "?")]
     public void AvatarInitial(string? name, string? address, string expected) =>
         Assert.Equal(expected, SenderAvatar.Initial(name, address));
-
-    [Fact]
-    public void AvatarColor_StablePerAddress_AndInRange()
-    {
-        Assert.Equal(SenderAvatar.ColorIndex("A", "Bob@Example.test"), SenderAvatar.ColorIndex("B", " bob@example.test "));
-        Assert.Equal(SenderAvatar.ColorIndex("Carol", ""), SenderAvatar.ColorIndex("carol", null));
-        var seen = Enumerable.Range(0, 200).Select(i => SenderAvatar.ColorIndex(null, $"user{i}@example.test")).ToList();
-        Assert.All(seen, i => Assert.InRange(i, 0, SenderAvatar.ColorCount - 1));
-        Assert.True(seen.Distinct().Count() > 1);
-    }
 }

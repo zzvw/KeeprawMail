@@ -24,6 +24,19 @@ namespace KeeprawMail.Views
         {
             this.InitializeComponent();
             CategoryList.SelectedIndex = 0;
+            ShowAboutLogo();
+            ActualThemeChanged += (_, _) => ShowAboutLogo();
+        }
+
+        private void ShowAboutLogo() =>
+            AboutLogo.Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri(
+                ActualTheme == ElementTheme.Dark
+                    ? "ms-appx:///Assets/Keepraw/keepraw-lockup-dark.svg"
+                    : "ms-appx:///Assets/Keepraw/keepraw-lockup-light.svg"));
+
+        private void AddAccount_Click(object sender, RoutedEventArgs e)
+        {
+            if (App.MainWindowInstance is MainWindow window) window.ShowAddAccount();
         }
 
         /// <summary>左侧选一个分类，右侧只显示这个分类的设置。</summary>
@@ -132,6 +145,8 @@ namespace KeeprawMail.Views
                 
                 // 手动添加到 ListView（Native AOT 兼容）
                 AccountsListView.Items.Clear();
+                AccountsEmptyState.Visibility = accounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                AccountsListView.Visibility = accounts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 foreach (var account in accounts)
                 {
                     AccountsListView.Items.Add(account);

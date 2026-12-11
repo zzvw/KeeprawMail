@@ -32,50 +32,134 @@ namespace KeeprawMail.Views
             _dbContext = new Data.DatabaseContext();
         }
 
+        /// <summary>选中某种邮箱后，怎么拿到要填的那串密码：标题、步骤、要打开的网页。</summary>
+        private sealed record SignInHelp(string PasswordHeader, string Title, string[] Steps, (string Text, string Url)[] Links);
+
+        private static readonly Dictionary<string, SignInHelp> SignInHelps = new()
+        {
+            ["QQ"] = new("授权码", "QQ 邮箱要填“授权码”，不是 QQ 密码",
+                new[]
+                {
+                    "1. 用浏览器打开 QQ 邮箱网页版并登录。",
+                    "2. 点 设置 → 账号，找到“IMAP/SMTP 服务”，点“开启”。",
+                    "3. 按提示用手机验证后会得到一串授权码，粘贴到上面。",
+                },
+                new[] { ("打开 QQ 邮箱网页版", "https://mail.qq.com/") }),
+            ["Netease163"] = new("授权码", "163 邮箱要填“授权码”，不是登录密码",
+                new[]
+                {
+                    "1. 用浏览器打开 163 邮箱网页版并登录。",
+                    "2. 点 设置 → POP3/SMTP/IMAP，开启“IMAP/SMTP 服务”。",
+                    "3. 按提示用手机验证后会得到一串授权码，粘贴到上面。",
+                },
+                new[] { ("打开 163 邮箱网页版", "https://mail.163.com/") }),
+            ["Netease126"] = new("授权码", "126 邮箱要填“授权码”，不是登录密码",
+                new[]
+                {
+                    "1. 用浏览器打开 126 邮箱网页版并登录。",
+                    "2. 点 设置 → POP3/SMTP/IMAP，开启“IMAP/SMTP 服务”。",
+                    "3. 按提示用手机验证后会得到一串授权码，粘贴到上面。",
+                },
+                new[] { ("打开 126 邮箱网页版", "https://mail.126.com/") }),
+            ["Gmail"] = new("应用专用密码（16 个字母）", "Gmail 要填“应用专用密码”，不是 Google 账号密码",
+                new[]
+                {
+                    "1. 给 Google 账号开启“两步验证”。已经开了就跳过。",
+                    "2. 打开“应用专用密码”页面，名字随便填（比如 Keepraw Mail），点“创建”。",
+                    "3. 把页面上出现的 16 个字母粘贴到上面，带不带空格都可以。",
+                },
+                new[]
+                {
+                    ("第 1 步：开启两步验证", "https://myaccount.google.com/signinoptions/two-step-verification"),
+                    ("第 2 步：创建应用专用密码", "https://myaccount.google.com/apppasswords"),
+                }),
+            ["iCloud"] = new("App 专用密码", "iCloud 要填“App 专用密码”，不是 Apple 账户密码",
+                new[]
+                {
+                    "1. 用浏览器打开 Apple 账户网站并登录。",
+                    "2. 点 登录与安全 → App 专用密码，新建一个。",
+                    "3. 把生成的密码粘贴到上面。",
+                },
+                new[] { ("打开 Apple 账户网站", "https://account.apple.com/") }),
+            ["Yahoo"] = new("应用密码", "Yahoo 要填“应用密码”，不是登录密码",
+                new[]
+                {
+                    "1. 用浏览器打开 Yahoo 账号安全页面并登录。",
+                    "2. 点“生成应用密码”，名字随便填。",
+                    "3. 把生成的密码粘贴到上面。",
+                },
+                new[] { ("打开 Yahoo 账号安全页面", "https://login.yahoo.com/account/security") }),
+        };
+
         /// <summary>
-        /// 服务商选择改变事件
+        /// 选了哪种邮箱，就只显示这种邮箱要填的东西：
+        /// Outlook 只能网页登录；Gmail 默认填应用专用密码，配置了 Google 登录凭据时才多一个“使用 Google 登录”；
+        /// 其余都是邮箱地址加密码 / 授权码。服务器和代理收在“高级设置”里，只有“其他邮箱”默认展开。
         /// </summary>
         private void ProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (ProviderComboBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            if (ProviderComboBox.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+
+            var isOutlook = tag == "Outlook";
+            var webLogin = isOutlook
+                ? KeeprawMail.Services.OAuthCredentials.IsMicrosoftConfigured
+                : tag == "Gmail" && KeeprawMail.Services.OAuthCredentials.IsConfigured;
+            var unavailable = isOutlook && !webLogin;
+
+            SignInCard.Visibility = Visibility.Visible;
+            AdvancedExpander.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
+            AdvancedExpander.IsExpanded = tag == "Custom";
+            AdvancedTitle.Text = tag == "Custom" ? "服务器和代理" : "高级设置";
+            AdvancedCaption.Text = tag == "Custom" ? "收信、发信服务器必须填。" : "服务器地址已经自动填好；需要改服务器或单独设代理时再点开。";
+
+            UnavailableText.Text = "Outlook 邮箱只能用 Microsoft 网页登录，这个版本还没有配置好，暂时不能添加。";
+            UnavailableText.Visibility = unavailable ? Visibility.Visible : Visibility.Collapsed;
+            EmailTextBox.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
+            EmailTextBox.Header = isOutlook ? "邮箱地址（可以不填）" : "邮箱地址";
+
+            PasswordPanel.Visibility = isOutlook ? Visibility.Collapsed : Visibility.Visible;
+            SaveButton.Visibility = isOutlook ? Visibility.Collapsed : Visibility.Visible;
+
+            var hasHelp = SignInHelps.TryGetValue(tag, out var help);
+            PasswordBox.Header = hasHelp ? help!.PasswordHeader : "密码";
+            PasswordCaption.Text = hasHelp
+                ? "加密保存在这台电脑上。"
+                : "加密保存在这台电脑上。有些邮箱要先在网页版的设置里开启 IMAP，并且要填单独的“授权码”或“应用密码”，而不是登录密码。";
+            HelpPanel.Visibility = hasHelp ? Visibility.Visible : Visibility.Collapsed;
+            HelpSteps.Children.Clear();
+            HelpLinks.Children.Clear();
+            if (hasHelp)
             {
-                // 防止初始化期间控件未加载导致的空引用
-                if (OAuthLoginButton == null || PasswordBox == null || PasswordHintInfoBar == null) return;
-
-                // 切换 UI 状态
-                if (tag == "Gmail" || tag == "Outlook")
-                {
-                    // Gmail / Outlook: 显示 OAuth 按钮，隐藏密码框（微软已停用 Outlook.com 密码登录）
-                    OAuthLoginButton.Content = tag == "Outlook" ? "使用 Microsoft 登录" : "使用 Google 登录";
-                    OAuthLoginButton.Visibility = Visibility.Visible;
-                    PasswordBox.Visibility = Visibility.Collapsed;
-                    PasswordHintInfoBar.IsOpen = false;
-                }
-                else
-                {
-                    // 其他: 显示密码框，隐藏 OAuth 按钮
-                    OAuthLoginButton.Visibility = Visibility.Collapsed;
-                    PasswordBox.Visibility = Visibility.Visible;
-
-                    // 显示授权码提示
-                    if (tag == "QQ" || tag == "Netease163" || tag == "Netease126")
+                HelpTitle.Text = help!.Title;
+                foreach (var step in help.Steps)
+                    HelpSteps.Children.Add(new TextBlock
                     {
-                        PasswordHintInfoBar.IsOpen = true;
-                    }
-                    else
+                        Text = step,
+                        Style = (Style)Application.Current.Resources["KrCaptionStyle"],
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                foreach (var (text, url) in help.Links)
+                    HelpLinks.Children.Add(new HyperlinkButton
                     {
-                        PasswordHintInfoBar.IsOpen = false;
-                    }
-                }
+                        Content = text,
+                        NavigateUri = new Uri(url),
+                        Padding = new Thickness(0, 4, 0, 4),
+                    });
+            }
 
-                // 自动填充配置
-                if (tag != "Custom" && ProviderConfigs.TryGetValue(tag, out var config))
-                {
-                    ImapServerTextBox.Text = config.imap;
-                    ImapPortNumberBox.Value = config.imapPort;
-                    SmtpServerTextBox.Text = config.smtp;
-                    SmtpPortNumberBox.Value = config.smtpPort;
-                }
+            OAuthPanel.Visibility = webLogin ? Visibility.Visible : Visibility.Collapsed;
+            OAuthLoginButton.Content = isOutlook ? "使用 Microsoft 登录" : "使用 Google 登录";
+            OAuthLoginButton.Style = (Style)Application.Current.Resources[isOutlook ? "KrPrimaryButtonStyle" : "KrButtonStyle"];
+            OAuthCaption.Text = isOutlook
+                ? "点下面的按钮，会在浏览器里打开 Microsoft 的登录页面，登录完自动回到这里。"
+                : "也可以不填密码，直接在浏览器里登录 Google：";
+
+            if (ProviderConfigs.TryGetValue(tag, out var config))
+            {
+                ImapServerTextBox.Text = config.imap;
+                ImapPortNumberBox.Value = config.imapPort;
+                SmtpServerTextBox.Text = config.smtp;
+                SmtpPortNumberBox.Value = config.smtpPort;
             }
         }
 
@@ -118,28 +202,13 @@ namespace KeeprawMail.Views
             }
         }
 
-        /// <summary>
-        /// 账号代理类型选择变更事件
-        /// </summary>
+        /// <summary>只有自己填代理（HTTP / SOCKS5）时才显示地址、端口这些输入框。</summary>
         private void AccountProxyType_Changed(object sender, SelectionChangedEventArgs e)
         {
-            // 确保控件已初始化
-            if (AccountProxyHostTextBox == null || AccountProxyPortNumberBox == null || AccountProxyUsernameTextBox == null || AccountProxyPasswordBox == null)
-            {
-                return;
-            }
-
-            // 控制代理主机和端口输入框的启用状态
-            if (AccountProxyTypeComboBox.SelectedItem is ComboBoxItem item)
-            {
-                var tag = item.Tag?.ToString();
-                // GLOBAL 和 NONE 时禁用输入，HTTP 和 SOCKS5 时启用
-                var isCustomProxy = (tag == "HTTP" || tag == "SOCKS5");
-                AccountProxyHostTextBox.IsEnabled = isCustomProxy;
-                AccountProxyPortNumberBox.IsEnabled = isCustomProxy;
-                AccountProxyUsernameTextBox.IsEnabled = isCustomProxy;
-                AccountProxyPasswordBox.IsEnabled = isCustomProxy;
-            }
+            // 页面还在加载时这个事件就会来一次，那时输入框还没建好
+            if (AccountProxyFields == null) return;
+            var tag = (AccountProxyTypeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            AccountProxyFields.Visibility = tag is "HTTP" or "SOCKS5" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>
@@ -155,21 +224,16 @@ namespace KeeprawMail.Views
             }
 
             var selectedProviderTag = (ProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Custom";
-            if (selectedProviderTag == "Gmail" || selectedProviderTag == "Outlook")
-            {
-                await ShowErrorDialog(selectedProviderTag == "Outlook" ? "Outlook / Microsoft 365 已停用密码登录，请点击“使用 Microsoft 登录”。" : "Gmail 请点击“使用 Google 登录”。");
-                return;
-            }
-
             if (string.IsNullOrWhiteSpace(PasswordBox.Password))
             {
-                await ShowErrorDialog("请输入密码或授权码");
+                await ShowErrorDialog($"请输入{PasswordBox.Header}");
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(ImapServerTextBox.Text) || string.IsNullOrWhiteSpace(SmtpServerTextBox.Text))
             {
-                await ShowErrorDialog("请填写完整的服务器配置");
+                AdvancedExpander.IsExpanded = true;
+                await ShowErrorDialog("请填写收信和发信服务器");
                 return;
             }
 
@@ -196,7 +260,8 @@ namespace KeeprawMail.Views
                     SmtpServer = SmtpServerTextBox.Text.Trim(),
                     SmtpPort = (int)SmtpPortNumberBox.Value,
                     AuthType = KeeprawMail.Core.Storage.AccountAuthTypes.Password,
-                    Password = PasswordBox.Password
+                    // Google 页面上的应用专用密码每 4 个字母带一个空格，粘贴过来时去掉
+                    Password = providerTag == "Gmail" ? PasswordBox.Password.Replace(" ", "") : PasswordBox.Password
                 };
 
                 // 处理代理配置
@@ -387,7 +452,7 @@ namespace KeeprawMail.Views
         {
             var dialog = new ContentDialog
             {
-                Title = "错误",
+                Title = "没有添加成功",
                 Content = message,
                 CloseButtonText = "确定",
                 XamlRoot = this.Content.XamlRoot,

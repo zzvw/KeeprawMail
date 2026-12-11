@@ -186,10 +186,20 @@ namespace KeeprawMail.ViewModels
 
         private Core.Storage.MailListScope _currentScope = Core.Storage.MailListScope.AllInboxes;
 
+        private System.Collections.Generic.Dictionary<string, Core.Imap.RemoteMailboxRole> _mailboxRoles = new();
+
+        /// <summary>文件夹的显示名（常用文件夹显示中文名，带上级目录）；用在不显示层级的地方。</summary>
+        public string MailboxDisplayName(string accountId, string? mailbox)
+        {
+            _mailboxRoles.TryGetValue(accountId + "\n" + mailbox, out var role);
+            return Core.Layout.MailboxNames.DisplayPath(mailbox, role);
+        }
+
         /// <summary>从数据库重读文件夹目录与未读数；文件夹改名 / 删除后这里反映最新状态。</summary>
         private async Task LoadFolderPanelAsync()
         {
             var (mailboxes, unread) = await _databaseContext.GetFolderPanelDataAsync();
+            _mailboxRoles = mailboxes.ToDictionary(m => m.AccountId + "\n" + m.Name, m => m.Role, System.StringComparer.Ordinal);
             FolderItems.Clear();
 
             var inboxUnread = unread.Where(x => x.Key.EndsWith("\nINBOX", System.StringComparison.OrdinalIgnoreCase)).Sum(x => x.Value);
@@ -216,19 +226,23 @@ namespace KeeprawMail.ViewModels
                     DisplayName = account.Email,
                     ItemPadding = new Microsoft.UI.Xaml.Thickness(4, 14, 4, 4),
                 });
-                foreach (var mailbox in rows)
+                var position = 0;
+                foreach (var row in Core.Layout.MailboxNames.BuildNavigation(rows.Select(m => (m.Name, m.Role))))
                 {
-                    unread.TryGetValue(account.Id + "\n" + mailbox.Name, out var count);
+                    var count = 0;
+                    if (row.Name != null) unread.TryGetValue(account.Id + "\n" + row.Name, out count);
                     FolderItems.Add(new FolderListItem
                     {
-                        Key = account.Id + "\n" + mailbox.Name,
+                        Key = row.Name != null ? account.Id + "\n" + row.Name : $"group:{account.Id}:{position}",
+                        IsGroup = row.Name == null,
                         AccountId = account.Id,
-                        Mailbox = mailbox.Name,
-                        Role = mailbox.Role,
-                        DisplayName = EmailMessage.MailboxDisplayName(mailbox.Name),
+                        Mailbox = row.Name,
+                        Role = row.Role,
+                        DisplayName = row.DisplayName,
                         UnreadCount = count,
-                        ItemPadding = new Microsoft.UI.Xaml.Thickness(16, 6, 4, 6),
+                        ItemPadding = new Microsoft.UI.Xaml.Thickness(16 + 16 * row.Depth, 6, 4, 6),
                     });
+                    position++;
                 }
             }
 
@@ -422,7 +436,7 @@ namespace KeeprawMail.ViewModels
         {
             var account = Accounts.FirstOrDefault(a => a.Id == email.AccountId);
             var name = account != null && !string.IsNullOrEmpty(account.Email) ? account.Email : email.AccountId;
-            return $"{name} · {EmailMessage.MailboxDisplayName(email.Mailbox)}";
+            return $"{name} · {MailboxDisplayName(email.AccountId, email.Mailbox)}";
         }
 
         /// <summary>同步出现失败（含部分失败）时触发，界面据此弹出详细说明。</summary>

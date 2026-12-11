@@ -284,11 +284,11 @@ namespace KeeprawMail.Views
                 }
                 var password = new PasswordBox { Header = "密码或授权码", MinWidth = 360 };
                 var credentialPanel = new StackPanel { Spacing = 12 };
-                credentialPanel.Children.Add(new TextBlock { Text = "凭据只会保存到当前 Windows 用户的 DPAPI 加密存储中，不会写入数据库明文。", TextWrapping = TextWrapping.Wrap });
+                credentialPanel.Children.Add(new TextBlock { Text = "加密保存在这台电脑上，只有当前登录 Windows 的用户能用。", TextWrapping = TextWrapping.Wrap });
                 credentialPanel.Children.Add(password);
                 var dialog = new ContentDialog
                 {
-                    Title = $"重新输入凭据：{account.Email}",
+                    Title = $"更换密码：{account.Email}",
                     Content = credentialPanel,
                     PrimaryButtonText = "保存",
                     CloseButtonText = "取消",

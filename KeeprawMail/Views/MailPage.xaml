@@ -403,7 +403,8 @@
                 </Grid.RowDefinitions>
 
                         <!-- 操作栏：对选中的邮件做操作。回复类带文字，其余只留图标，鼠标停上去显示名称 -->
-                <CommandBar Grid.Row="0" DefaultLabelPosition="Right" Background="Transparent" IsOpen="False"
+                <CommandBar x:Name="ReaderCommandBar" Grid.Row="0" DefaultLabelPosition="Right" Background="Transparent" IsOpen="False"
+                            Visibility="Collapsed"
                             OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Margin="4,2,4,0">
                     <AppBarButton Label="回复" Click="ReplyButton_Click">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE97A;"/></AppBarButton.Icon>
@@ -437,13 +438,15 @@
                 </CommandBar>
 
                 <!-- Placeholder when no tabs open -->
-                <TextBlock x:Name="PlaceholderText"
-                           Grid.Row="1"
-                           Text="选择一封邮件开始阅读"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Foreground="{ThemeResource KrTextSecondaryBrush}"
-                           Visibility="Visible"/>
+                <StackPanel x:Name="ReaderEmptyState"
+                            Grid.Row="0" Grid.RowSpan="2"
+                            Spacing="{StaticResource KrSpace2}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE715;" FontSize="32" Foreground="{ThemeResource KrTextSecondaryBrush}" Margin="0,0,0,4"/>
+                    <TextBlock Text="还没有打开邮件" Style="{StaticResource KrCardTitleStyle}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="在左边的列表里点一封邮件，就会在这里打开。" Style="{StaticResource KrCaptionStyle}" HorizontalAlignment="Center"/>
+                </StackPanel>
 
                 <!-- TabView for multiple emails -->
                 <TabView x:Name="EmailTabView"

@@ -1,5 +1,7 @@
 # 如何获取 Gmail Client ID
 
+> 普通使用不需要这一步：添加账号时选 Gmail，按页面上的三步填“应用专用密码”即可。只有想用“使用 Google 登录”（OAuth）时才需要下面的配置；配置好之后，添加账号页面才会出现“使用 Google 登录”按钮。
+
 为了让 Keepraw Mail 能够访问您的 Gmail 邮件，您需要创建一个 Google Cloud 项目并获取 OAuth 2.0 凭据。
 
 ## 步骤 1：创建 Google Cloud 项目

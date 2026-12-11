@@ -284,9 +284,5 @@ namespace KeeprawMail.Models
         public string AvatarInitial => KeeprawMail.Core.Layout.SenderAvatar.Initial(SenderName, SenderAddress);
 
         public Visibility LocationVisibility => string.IsNullOrEmpty(_locationLabel) ? Visibility.Collapsed : Visibility.Visible;
-
-        /// <summary>文件夹的显示名：INBOX（不区分大小写）显示为“收件箱”，其它文件夹显示服务器上的原始名称。</summary>
-        public static string MailboxDisplayName(string? mailbox) =>
-            string.Equals(mailbox, "INBOX", StringComparison.OrdinalIgnoreCase) ? "收件箱" : (mailbox ?? string.Empty);
     }
 }

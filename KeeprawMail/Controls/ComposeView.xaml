@@ -13,94 +13,101 @@
             <Setter Property="Padding" Value="10,4,4,4"/>
         </Style>
     </UserControl.Resources>
-    <!-- 写信页：发件人、收件人、主题、附件、发送全部是原生控件；只有正文编辑区是 WebView2。 -->
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <!-- 上半部分透明背景才能接到拖进来的文件 -->
-        <StackPanel x:Name="HeaderPanel" Grid.Row="0" Background="Transparent" AllowDrop="True"
-                    DragOver="HeaderPanel_DragOver" Drop="HeaderPanel_Drop">
-            <Grid Padding="12,8,12,8" ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Button x:Name="SendButton" Grid.Column="0" Style="{StaticResource KrPrimaryButtonStyle}" Click="SendButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE724;" FontSize="{StaticResource KrBodyFontSize}"/>
-                        <TextBlock Text="发送"/>
-                    </StackPanel>
-                </Button>
-                <Button x:Name="AttachButton" Grid.Column="1" Click="AttachButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE723;" FontSize="{StaticResource KrBodyFontSize}"/>
-                        <TextBlock Text="添加附件"/>
-                    </StackPanel>
-                </Button>
-                <Button x:Name="DiscardButton" Grid.Column="2" Click="DiscardButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE74D;" FontSize="{StaticResource KrBodyFontSize}"/>
-                        <TextBlock Text="丢弃"/>
-                    </StackPanel>
-                </Button>
-                <!-- 插件在写信页加的按钮 -->
-                <StackPanel x:Name="PluginButtonsPanel" Grid.Column="3" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right"/>
-            </Grid>
-
-            <ProgressBar x:Name="SendingBar" IsIndeterminate="True" Visibility="Collapsed"/>
-            <InfoBar x:Name="ErrorBar" Severity="Error" IsOpen="False" IsClosable="True" Margin="12,0,12,8"/>
-
-            <Grid Padding="12,0,12,8" ColumnSpacing="8" RowSpacing="6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="56"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
+    <!-- 写信页：一张居中的“信纸”卡片，最宽 920。上面是发送等按钮，中间是收件人和主题，下面是正文。
+         发件人、收件人、主题、附件、发送全部是原生控件；只有正文编辑区是 WebView2。 -->
+    <Grid Padding="24,16,24,24">
+        <Border Style="{StaticResource KrCardStyle}" Padding="0" MaxWidth="920">
+            <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="发件人" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
-                <TextBlock x:Name="FromText" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Center"
-                           Margin="0,4,0,4" TextTrimming="CharacterEllipsis"/>
+                <!-- 上半部分透明背景才能接到拖进来的文件 -->
+                <StackPanel x:Name="HeaderPanel" Grid.Row="0" Background="Transparent" AllowDrop="True"
+                            DragOver="HeaderPanel_DragOver" Drop="HeaderPanel_Drop">
+                    <Grid Padding="16,12,16,12" ColumnSpacing="{StaticResource KrSpace2}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="SendButton" Grid.Column="0" Style="{StaticResource KrPrimaryButtonStyle}" MinWidth="96" Click="SendButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
+                                <FontIcon Glyph="&#xE724;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="发送"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="AttachButton" Grid.Column="1" Click="AttachButton_Click"
+                                ToolTipService.ToolTip="也可以把文件直接拖到收件人、主题这一块">
+                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
+                                <FontIcon Glyph="&#xE723;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="添加附件"/>
+                            </StackPanel>
+                        </Button>
+                        <!-- 插件在写信页加的按钮 -->
+                        <StackPanel x:Name="PluginButtonsPanel" Grid.Column="2" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}" HorizontalAlignment="Left"/>
+                        <Button x:Name="DiscardButton" Grid.Column="3" Click="DiscardButton_Click" ToolTipService.ToolTip="不发了，删掉这封草稿">
+                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource KrSpace2}">
+                                <FontIcon Glyph="&#xE74D;" FontSize="{StaticResource KrBodyFontSize}"/>
+                                <TextBlock Text="丢弃"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
 
-                <TextBlock Grid.Row="1" Text="收件人" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
-                <AutoSuggestBox x:Name="ToBox" Grid.Row="1" Grid.Column="1" UpdateTextOnSelect="False"
-                                PlaceholderText="多个地址用逗号分隔，可以写成 名字 &lt;地址&gt;"
-                                TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
-                <HyperlinkButton x:Name="ShowCcButton" Grid.Row="1" Grid.Column="2" Content="抄送 / 密送" Click="ShowCcButton_Click"/>
+                    <ProgressBar x:Name="SendingBar" IsIndeterminate="True" Visibility="Collapsed"/>
+                    <Border Height="1" Background="{ThemeResource KrDividerBrush}"/>
+                    <InfoBar x:Name="ErrorBar" Severity="Error" IsOpen="False" IsClosable="True" Margin="16,12,16,0"/>
 
-                <TextBlock x:Name="CcLabel" Grid.Row="2" Text="抄送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
-                <AutoSuggestBox x:Name="CcBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
-                                TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
+                    <Grid Padding="16,12,16,12" ColumnSpacing="{StaticResource KrSpace3}" RowSpacing="{StaticResource KrSpace2}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="48"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                <TextBlock x:Name="BccLabel" Grid.Row="3" Text="密送" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
-                <AutoSuggestBox x:Name="BccBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
-                                TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
+                        <TextBlock Grid.Row="0" Text="发件人" VerticalAlignment="Center" Style="{StaticResource KrLabelStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
+                        <TextBlock x:Name="FromText" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Center"
+                                   Style="{StaticResource KrBodyStyle}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis"/>
 
-                <TextBlock Grid.Row="4" Text="主题" VerticalAlignment="Center" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
-                <TextBox x:Name="SubjectBox" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" TextChanged="SubjectBox_TextChanged"/>
+                        <TextBlock Grid.Row="1" Text="收件人" VerticalAlignment="Center" Style="{StaticResource KrLabelStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
+                        <AutoSuggestBox x:Name="ToBox" Grid.Row="1" Grid.Column="1" UpdateTextOnSelect="False"
+                                        PlaceholderText="邮箱地址，多个用逗号隔开"
+                                        TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
+                        <Button x:Name="ShowCcButton" Grid.Row="1" Grid.Column="2" Content="抄送 / 密送" Click="ShowCcButton_Click"/>
+
+                        <TextBlock x:Name="CcLabel" Grid.Row="2" Text="抄送" VerticalAlignment="Center" Visibility="Collapsed" Style="{StaticResource KrLabelStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
+                        <AutoSuggestBox x:Name="CcBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
+                                        TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
+
+                        <TextBlock x:Name="BccLabel" Grid.Row="3" Text="密送" VerticalAlignment="Center" Visibility="Collapsed" Style="{StaticResource KrLabelStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
+                        <AutoSuggestBox x:Name="BccBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" UpdateTextOnSelect="False"
+                                        TextChanged="AddressBox_TextChanged" QuerySubmitted="AddressBox_QuerySubmitted"/>
+
+                        <TextBlock Grid.Row="4" Text="主题" VerticalAlignment="Center" Style="{StaticResource KrLabelStyle}" Foreground="{ThemeResource KrTextSecondaryBrush}"/>
+                        <TextBox x:Name="SubjectBox" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" TextChanged="SubjectBox_TextChanged"/>
+                    </Grid>
+
+                    <!-- 附件：一行小卡片，放不下时横向滚动 -->
+                    <ScrollViewer x:Name="AttachmentScroller" Visibility="Collapsed" Margin="76,0,16,12"
+                                  HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="AttachmentPanel" Orientation="Horizontal" Spacing="{StaticResource KrSpace2}"/>
+                    </ScrollViewer>
+                    <Border Height="1" Background="{ThemeResource KrDividerBrush}"/>
+                </StackPanel>
+
+                <!-- 正文四周留一点边，不压住卡片的圆角 -->
+                <WebView2 x:Name="BodyView" Grid.Row="1" Margin="4,0,4,8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
             </Grid>
-
-            <!-- 附件：一行小卡片，放不下时横向滚动 -->
-            <ScrollViewer x:Name="AttachmentScroller" Visibility="Collapsed" Margin="12,0,12,8"
-                          HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="AttachmentPanel" Orientation="Horizontal" Spacing="6"/>
-            </ScrollViewer>
-        </StackPanel>
-
-        <Border Grid.Row="1" BorderBrush="{ThemeResource KrDividerBrush}" BorderThickness="0,1,0,0">
-            <WebView2 x:Name="BodyView" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
         </Border>
     </Grid>
 </UserControl>

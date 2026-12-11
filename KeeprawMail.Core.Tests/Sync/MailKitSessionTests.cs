@@ -95,6 +95,39 @@ public class MailKitSessionTests : IAsyncLifetime
 
 
     [Fact]
+    public async Task ListMailboxes_IncludesNestedFolders_UnderNoSelectParent()
+    {
+        // QQ 邮箱把用户自己建的文件夹放在“其他文件夹”下面，这一层本身不能打开
+        _server.AddMailbox("INBOX");
+        _server.AddMailbox("Sent Messages").SpecialUse = "Sent";
+        _server.AddMailbox("其他文件夹").NoSelect = true;
+        _server.AddMailbox("其他文件夹/发票");
+        _server.AddMailbox("其他文件夹/项目");
+        _server.AddMailbox("其他文件夹/项目/2026");
+
+        await using var session = await SessionAsync();
+        var rows = await session.ListMailboxesAsync(CancellationToken.None);
+
+        Assert.Equal(
+            new[] { "INBOX", "Sent Messages", "其他文件夹/发票", "其他文件夹/项目", "其他文件夹/项目/2026" },
+            rows.Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task NestedFolder_WithNonAsciiName_CanBeOpened()
+    {
+        _server.AddMailbox("INBOX");
+        _server.AddMailbox("其他文件夹").NoSelect = true;
+        _server.AddMailbox("其他文件夹/发票");
+        _server.Append("其他文件夹/发票", Simple(1, "十二月发票"));
+
+        await using var session = await SessionAsync();
+        var snapshot = await session.OpenMailboxAsync("其他文件夹/发票", CancellationToken.None);
+
+        Assert.Equal(1, snapshot.Count);
+    }
+
+    [Fact]
     public async Task FetchMetadata_ParsesMessageIdAndInReplyToFromEnvelope()
     {
         _server.AddMailbox("INBOX");
@@ -237,6 +270,57 @@ public class MailKitSessionTests : IAsyncLifetime
         var row = Assert.Single(await _db.MailboxAsync("acc", "[Gmail]/Sent Mail"));
         Assert.Equal("acc|[Gmail]/Sent Mail|1", row.Id);
         Assert.Equal("已发送的邮件", row.Subject);
+    }
+
+    [Fact]
+    public async Task GmailAccount_WithAppPassword_LogsInWithoutOAuth_AndSyncsItsFolders()
+    {
+        // Gmail 用“应用专用密码”登录时走普通的密码认证，不需要任何 OAuth Token
+        _server.LoginValidator = (user, pass) => user == "someone@gmail.com" && pass == "abcdefghijklmnop";
+        _server.AddMailbox("INBOX");
+        _server.AddMailbox("[Gmail]/Sent Mail").SpecialUse = "Sent";
+        _server.AddMailbox("[Gmail]/All Mail").SpecialUse = "All";
+        _server.AddMailbox("[Gmail]/Trash").SpecialUse = "Trash";
+        _server.AddMailbox("Work");
+        _server.Append("INBOX", Simple(1, "收到的邮件"));
+        _server.Append("[Gmail]/Sent Mail", Simple(2, "发出的邮件"));
+        _server.Append("[Gmail]/All Mail", Simple(1, "收到的邮件"));
+        var credentials = new InMemoryCredentialStore();
+        var tokens = new KeeprawMail.Core.Auth.TokenManager(credentials, _ => throw new InvalidOperationException("密码账号不应该用到 OAuth"));
+
+        var report = await new AccountSyncService(_db.Engine()).SyncAsync("acc", "someone@gmail.com", async ct =>
+        {
+            var client = new ImapClient { Timeout = 10000 };
+            await client.ConnectAsync("127.0.0.1", _server.Port, SecureSocketOptions.None, ct);
+            await KeeprawMail.Core.Auth.MailAuthenticator.AuthenticateAsync(client, tokens, "acc", "someone@gmail.com",
+                isOAuth: false, "abcdefghijklmnop", KeeprawMail.Core.Networking.ProxyEndpoint.Direct, ct);
+            var session = await MailKitImapSession.CreateAsync(client);
+            var mailboxes = await session.ListMailboxesAsync(ct);
+            return new AccountSyncConnection(session, MailboxSyncPlan.SelectFolders(mailboxes, includeGmailAllMail: false), mailboxes);
+        });
+
+        Assert.Equal(AccountSyncStatus.Success, report.Status);
+        Assert.Empty(_server.OAuthAttempts);
+        Assert.Empty(credentials.Data);
+        Assert.Equal("收到的邮件", Assert.Single(await _db.MailboxAsync("acc", "INBOX")).Subject);
+        Assert.Equal("发出的邮件", Assert.Single(await _db.MailboxAsync("acc", "[Gmail]/Sent Mail")).Subject);
+        Assert.Empty(await _db.MailboxAsync("acc", "[Gmail]/All Mail"));
+        var catalog = await _db.Emails.GetMailboxesAsync("acc");
+        Assert.Equal(RemoteMailboxRole.Sent, catalog.Single(m => m.Name == "[Gmail]/Sent Mail").Role);
+        Assert.Contains(catalog, m => m.Name == "Work");
+    }
+
+    [Fact]
+    public async Task GmailAccount_WrongAppPassword_IsRejected()
+    {
+        _server.LoginValidator = (_, pass) => pass == "abcdefghijklmnop";
+        var client = new ImapClient { Timeout = 10000 };
+        await client.ConnectAsync("127.0.0.1", _server.Port, SecureSocketOptions.None);
+        var tokens = new KeeprawMail.Core.Auth.TokenManager(new InMemoryCredentialStore(), _ => throw new InvalidOperationException("密码账号不应该用到 OAuth"));
+
+        await Assert.ThrowsAsync<AuthenticationException>(() => KeeprawMail.Core.Auth.MailAuthenticator.AuthenticateAsync(
+            client, tokens, "acc", "someone@gmail.com", isOAuth: false, "wrong", KeeprawMail.Core.Networking.ProxyEndpoint.Direct));
+        client.Dispose();
     }
 
     // ---------------------------------------------------------------- 旧同步 vs 新同步：可复现的请求与字节计数
